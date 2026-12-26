@@ -134,6 +134,64 @@ export function generateGmailTag(): string {
   return tag;
 }
 
+/**
+ * UI-facing variant of a generated Gmail address: the same deliverable
+ * mailbox, dressed to look like an ordinary human address instead of
+ * the backend's canonical `<user>+<tag>@gmail.com` (which stays stored
+ * and is what ingest matches against). Gmail ignores dots and case in
+ * the local part, so the dotted/capitalized display form delivers to
+ * the identical inbox, and ingest already bridges both forms.
+ * Deterministic per seed (the inbox public id), so an inbox always
+ * shows the same variant without storing it. Non-Gmail addresses are
+ * returned unchanged.
+ */
+function seededRandom(seed: string): () => number {
+  let h = 2166136261;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  let state = h >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function sprinkleDotsSeeded(s: string, maxDots: number, rand: () => number): string {
+  const dotCount = Math.floor(rand() * (maxDots + 1));
+  if (dotCount === 0 || s.length < 4) return s;
+  const positions = new Set<number>();
+  let guard = 0;
+  while (positions.size < dotCount && guard++ < 24) {
+    positions.add(1 + Math.floor(rand() * (s.length - 1)));
+  }
+  let out = '';
+  for (let i = 0; i < s.length; i++) {
+    if (positions.has(i)) out += '.';
+    out += s[i];
+  }
+  return out;
+}
+
+export function toDisplayAddress(address: string, seed: string): string {
+  const at = address.lastIndexOf('@');
+  if (at <= 0) return address;
+  const domain = address.slice(at + 1);
+  if (domain.toLowerCase() !== 'gmail.com') return address;
+  const local = address.slice(0, at);
+  const plus = local.indexOf('+');
+  if (plus <= 0) return address;
+  const rand = seededRandom(seed);
+  let base = sprinkleDotsSeeded(local.slice(0, plus), 3, rand);
+  if (rand() < 0.25) base = base.charAt(0).toUpperCase() + base.slice(1);
+  let tag = sprinkleDotsSeeded(local.slice(plus + 1), 1, rand);
+  if (rand() < 0.25) tag = tag.charAt(0).toUpperCase() + tag.slice(1);
+  return `${base}+${tag}@${domain}`;
+}
+
 export async function rawToParsed(
   source: Buffer,
   uid: number,

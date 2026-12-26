@@ -45,6 +45,7 @@ const envSchema = z.object({
   // is delivered into GMAIL_USER's inbox and polled via IMAP.
   GMAIL_USER: z.string().optional(),
   GMAIL_APP_PASSWORD: z.string().optional(),
+  GMAIL_POLL_ON_READ: boolFromString.default('true'),
   // Dev-only local webhook + test delivery (never enable in production)
   ALLOW_LOCAL_WEBHOOK: boolFromString,
   LOCAL_WEBHOOK_SECRET: z.string().optional(),

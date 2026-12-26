@@ -16,6 +16,7 @@ export interface PublicConfig {
 export interface InboxInfo {
   id: string;
   address: string;
+  displayAddress?: string;
   domain: string;
   createdAt: string;
   expiresAt: string;

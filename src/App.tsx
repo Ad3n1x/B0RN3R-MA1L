@@ -282,11 +282,11 @@ export default function App() {
   const copyAddress = async () => {
     if (!inbox) return;
     try {
-      await navigator.clipboard.writeText(inbox.address);
+      await navigator.clipboard.writeText(inbox.displayAddress ?? inbox.address);
       toast('success', 'Email address copied.');
     } catch {
       const ta = document.createElement('textarea');
-      ta.value = inbox.address;
+      ta.value = inbox.displayAddress ?? inbox.address;
       document.body.appendChild(ta);
       ta.select();
       document.execCommand('copy');
@@ -444,8 +444,8 @@ export default function App() {
                 <div className="address-row">
                   <div className="address-main">
                     <span className="tiny-label">Your disposable address</span>
-                    <button type="button" className="address-value" onClick={copyAddress} title="Copy address" aria-label={`Copy ${inbox.address}`}>
-                      {inbox.address}
+                    <button type="button" className="address-value" onClick={copyAddress} title="Copy address" aria-label={`Copy ${inbox.displayAddress ?? inbox.address}`}>
+                      {inbox.displayAddress ?? inbox.address}
                     </button>
                     <span className="address-sub">
                       Created {formatWhen(inbox.createdAt)} · expires {formatWhen(inbox.expiresAt)}
@@ -946,7 +946,7 @@ function GuideView({ config }: { config: PublicConfig }) {
           <h2>Gmail plus-addressing <span className="tag">no domain needed</span></h2>
           <ol>
             <li>Use a Gmail account as the receiving mailbox (your own, or a dedicated one). Enable IMAP in Gmail settings and create an <em>App Password</em> (your Google account needs 2-Step Verification).</li>
-            <li>Set <code>GMAIL_USER</code> + <code>GMAIL_APP_PASSWORD</code> on the server. Generated addresses look like <code>you+kivorun4821taze@gmail.com</code> — Gmail delivers mail sent to them into that inbox.</li>
+            <li>Set <code>GMAIL_USER</code> + <code>GMAIL_APP_PASSWORD</code> on the server. Generated addresses look like <code>yo.urname+kivorun4821taze@gmail.com</code> — Gmail delivers mail sent to them into that inbox.</li>
             <li>On Render/Docker the server polls IMAP every 45s automatically. On Vercel, point a free external cron (e.g. cron-job.org, every minute) at <code>GET /api/cron/gmail-poll</code> with the <code>CRON_SECRET</code> bearer.</li>
           </ol>
           <p className="muted">Tradeoffs: mail lands in that Gmail inbox first, and its copy there is deleted automatically once it passes the retention window — real mail in that inbox is never touched, delivery waits for the next poll, and one mailbox serves the whole deployment. Only mail to the generated <code>+…</code> addresses is ingested — your real mail is ignored.</p>
