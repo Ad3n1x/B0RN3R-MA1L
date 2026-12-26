@@ -520,7 +520,7 @@ export function createApp({ config: cfg, store, hub }: AppDeps): express.Express
         return err(res, 400, 'gmail_not_configured', 'Gmail plus-addressing is not configured. Set GMAIL_USER and GMAIL_APP_PASSWORD.');
       }
       const result = await pollGmail(cfg, store, hub);
-      await store.recordSystemEvent('gmail_poll', `manual fetched=${result.fetched} accepted=${result.accepted} duplicates=${result.duplicates} dropped=${result.dropped} ignored=${result.ignored}`);
+      await store.recordSystemEvent('gmail_poll', `manual fetched=${result.fetched} accepted=${result.accepted} duplicates=${result.duplicates} dropped=${result.dropped} ignored=${result.ignored} gmailDeleted=${result.gmailDeleted}`);
       return res.json({ ok: true, ...result });
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'unknown error';
@@ -559,7 +559,7 @@ export function createApp({ config: cfg, store, hub }: AppDeps): express.Express
       }
       try {
         const result = await pollGmail(cfg, store, hub);
-        await store.recordSystemEvent('gmail_poll', `fetched=${result.fetched} accepted=${result.accepted} duplicates=${result.duplicates} dropped=${result.dropped} ignored=${result.ignored}`);
+        await store.recordSystemEvent('gmail_poll', `fetched=${result.fetched} accepted=${result.accepted} duplicates=${result.duplicates} dropped=${result.dropped} ignored=${result.ignored} gmailDeleted=${result.gmailDeleted}`);
         return res.json({ ok: true, ...result });
       } catch (e) {
         await store.recordSystemEvent('gmail_poll_failed', e instanceof Error ? e.message.slice(0, 300) : 'unknown error').catch(() => undefined);

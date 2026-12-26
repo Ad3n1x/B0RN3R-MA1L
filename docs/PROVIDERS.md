@@ -78,7 +78,7 @@ only messages matching the generated-address pattern — your real mail is ignor
      `Authorization: Bearer <CRON_SECRET>`.
 
 Tradeoffs vs a domain provider: mail physically sits in that Gmail inbox
-first (add a Gmail filter to auto-label/skip existing mail), latency is up to
+first (its copy there is deleted automatically once it passes the retention window; real mail in that box is never touched), latency is up to
 one poll interval instead of instant webhooks, one mailbox = one deployment
 identity, and the address visibly is a Gmail plus-address. Volume/abuse limits
 are Gmail's. Dots in the local part are ignored by Gmail delivery, and the

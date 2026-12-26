@@ -802,7 +802,7 @@ function AdminView({ toast }: { toast: (kind: Toast['kind'], text: string) => vo
             onClick={async () => {
               try {
                 const r = await api.adminGmailPoll();
-                toast('success', `Gmail check complete: fetched=${r.fetched} new=${r.accepted} duplicates=${r.duplicates} ignored=${r.ignored}.`);
+                toast('success', `Gmail check complete: fetched=${r.fetched} new=${r.accepted} duplicates=${r.duplicates} ignored=${r.ignored}, ${r.gmailDeleted} expired Gmail copies deleted.`);
                 await load();
               } catch (e) { toast('error', e instanceof Error ? e.message : 'Gmail check failed.'); }
             }}
@@ -949,7 +949,7 @@ function GuideView({ config }: { config: PublicConfig }) {
             <li>Set <code>GMAIL_USER</code> + <code>GMAIL_APP_PASSWORD</code> on the server. Generated addresses look like <code>you+kivorun4821taze@gmail.com</code> — Gmail delivers mail sent to them into that inbox.</li>
             <li>On Render/Docker the server polls IMAP every 45s automatically. On Vercel, point a free external cron (e.g. cron-job.org, every minute) at <code>GET /api/cron/gmail-poll</code> with the <code>CRON_SECRET</code> bearer.</li>
           </ol>
-          <p className="muted">Tradeoffs: mail lands in that Gmail inbox first (a filter can auto-label it), delivery waits for the next poll, and one mailbox serves the whole deployment. Only mail to the generated <code>+…</code> addresses is ingested — your real mail is ignored.</p>
+          <p className="muted">Tradeoffs: mail lands in that Gmail inbox first, and its copy there is deleted automatically once it passes the retention window — real mail in that inbox is never touched, delivery waits for the next poll, and one mailbox serves the whole deployment. Only mail to the generated <code>+…</code> addresses is ingested — your real mail is ignored.</p>
         </article>
       </div>
 

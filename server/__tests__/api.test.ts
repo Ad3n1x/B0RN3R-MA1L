@@ -6,7 +6,7 @@ import { evaluateAttachment } from '../attachments.js';
 import { loadConfig } from '../config.js';
 import { SseHub } from '../hub.js';
 import { ingestParsed, runCleanup } from '../ingest.js';
-import { generateGmailTag, isTempMailRecipient, pollGmailOnce } from '../providers/gmail.js';
+import { findExpiredTempMailUids, generateGmailTag, isTempMailRecipient, pollGmailOnce } from '../providers/gmail.js';
 import { sanitizeEmailHtml } from '../sanitize.js';
 import { MemoryStore } from '../store.js';
 
@@ -484,6 +484,21 @@ describe('gmail plus-addressing (no domain)', () => {
     expect(isTempMailRecipient('operator+other@gmail.com', 'operator')).toBe(false); // tag too short
     expect(isTempMailRecipient('someone+kivorun4821taze@gmail.com', 'operator')).toBe(false);
     expect(isTempMailRecipient('operator+kivorun4821taze@example.com', 'operator')).toBe(false);
+  });
+
+  it('findExpiredTempMailUids only flags old temp mail, never real mail', () => {
+    const cutoff = new Date('2026-01-02T00:00:00Z');
+    const before = new Date('2026-01-01T12:00:00Z');
+    const uids = findExpiredTempMailUids([
+      { uid: 1, internalDate: before, recipients: ['operator+kivorun4821taze@gmail.com'] }, // old temp -> delete
+      { uid: 2, internalDate: before, recipients: ['operator@gmail.com'] }, // old real mail -> keep
+      { uid: 3, internalDate: new Date('2026-01-02T01:00:00Z'), recipients: ['operator+kivorun4821taze@gmail.com'] }, // fresh temp -> keep
+      { uid: 4, internalDate: before, recipients: ['operator+tmabc1234567@gmail.com'] }, // legacy +tm -> delete
+      { uid: 5, internalDate: cutoff, recipients: ['operator+kivorun4821taze@gmail.com'] }, // exactly at cutoff -> keep
+      { uid: 6, internalDate: before, recipients: ['someone+tmabc1234567@gmail.com'] }, // other user -> keep
+      { uid: 7, internalDate: before, recipients: [] }, // no recipients -> keep
+    ], cutoff, 'operator');
+    expect(uids).toEqual([1, 4]);
   });
 
   it('generateGmailTag produces varied random tags that pass the recipient gate', () => {

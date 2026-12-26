@@ -24,6 +24,9 @@ import type { ParsedInbound } from '../types.js';
  *   there, counts against storage; a Gmail filter can auto-label it).
  * - Polling latency: up to one poll interval (45s on long-lived hosts;
  *   on Vercel, however often your external cron pings the poll endpoint).
+ * - Mailbox copies of temp mail are deleted from the Gmail inbox once
+ *   they pass the retention window (MESSAGE_RETENTION_HOURS, default
+ *   24h); real mail in that box is never touched.
  * - Requires IMAP enabled + an app password (Google account with
  *   2-Step Verification). One mailbox serves the whole deployment.
  * - The address is recognisably a Gmail plus-address.
@@ -45,6 +48,8 @@ export interface GmailPollResult {
   duplicates: number;
   dropped: number;
   ignored: number;
+  /** Mailbox copies deleted from Gmail by the retention sweep. */
+  gmailDeleted: number;
   lastUid: number;
 }
 
@@ -77,6 +82,29 @@ export function isTempMailRecipient(address: string, gmailLocalPart: string): bo
   if (!local.startsWith(`${base}+`)) return false;
   const tag = local.slice(base.length + 1);
   return /^[a-z0-9]{8,40}$/.test(tag);
+}
+
+export interface GmailCopyCandidate {
+  uid: number;
+  internalDate: Date;
+  recipients: string[];
+}
+
+/**
+ * Which mailbox copies may be deleted: temp mail (generated +tag
+ * recipients only — real/system mail to the base address is never
+ * touched) that arrived before the retention cutoff.
+ */
+export function findExpiredTempMailUids(
+  candidates: GmailCopyCandidate[],
+  cutoff: Date,
+  gmailLocalPart: string,
+): number[] {
+  const cutoffMs = cutoff.getTime();
+  return candidates
+    .filter((c) => c.internalDate.getTime() < cutoffMs
+      && c.recipients.some((r) => isTempMailRecipient(r, gmailLocalPart)))
+    .map((c) => c.uid);
 }
 
 const TAG_SYLLABLES = [
@@ -165,6 +193,7 @@ export async function pollGmailOnce(opts: {
     duplicates: 0,
     dropped: 0,
     ignored: 0,
+    gmailDeleted: 0,
     lastUid: opts.lastUid,
   };
   for (const raw of raws) {
@@ -190,7 +219,9 @@ async function fetchGmailRaw(
   user: string,
   password: string,
   lastUid: number,
-): Promise<{ mails: RawMailMessage[]; uidNext: number }> {
+  retentionMs: number,
+  gmailLocalPart: string,
+): Promise<{ mails: RawMailMessage[]; uidNext: number; deletedCopies: number }> {
   const client = new ImapFlow({
     host: 'imap.gmail.com',
     port: 993,
@@ -216,7 +247,39 @@ async function fetchGmailRaw(
           if (mails.length >= MAX_PER_POLL) break;
         }
       }
-      return { mails, uidNext };
+      // Retention sweep: delete mailbox copies of temp mail older than
+      // the retention window (TempMail's DB rows are purged separately).
+      // Only generated +tag mail is eligible — real mail stays put.
+      let deletedCopies = 0;
+      try {
+        const cutoff = new Date(Date.now() - retentionMs);
+        const oldUids = await client.search({ before: cutoff });
+        if (Array.isArray(oldUids) && oldUids.length > 0) {
+          const candidates: GmailCopyCandidate[] = [];
+          for await (const msg of client.fetch(
+            { uid: oldUids.slice(0, 250).join(',') },
+            { uid: true, internalDate: true, envelope: true },
+            { uid: true },
+          )) {
+            const env = msg.envelope;
+            const recipients = [...(env?.to ?? []), ...(env?.cc ?? [])]
+              .map((a) => a?.address ?? '')
+              .filter(Boolean);
+            const internalDate = msg.internalDate instanceof Date ? msg.internalDate : new Date(msg.internalDate ?? '');
+            if (!Number.isNaN(internalDate.getTime())) candidates.push({ uid: msg.uid, internalDate, recipients });
+          }
+          for (const uid of findExpiredTempMailUids(candidates, cutoff, gmailLocalPart)) {
+            try {
+              if (await client.messageDelete(uid, { uid: true })) deletedCopies += 1;
+            } catch {
+              // One stubborn message must not block the rest.
+            }
+          }
+        }
+      } catch {
+        // Mailbox-copy cleanup is best-effort; ingest already succeeded.
+      }
+      return { mails, uidNext, deletedCopies };
     } finally {
       lock.release();
     }
@@ -238,7 +301,7 @@ export function pollGmail(cfg: LoadedConfig, store: Store, hub?: SseHub): Promis
     // App passwords are displayed in space-separated groups; strip
     // whitespace so copy/paste variants still authenticate.
     const password = cfg.GMAIL_APP_PASSWORD!.replace(/\s+/g, '');
-    const { mails, uidNext } = await fetchGmailRaw(user, password, lastUid);
+    const { mails, uidNext, deletedCopies } = await fetchGmailRaw(user, password, lastUid, cfg.messageRetentionMs, cfg.gmailLocalPart);
     const result = await pollGmailOnce({
       fetchRaw: async () => mails,
       ingestOne: (p) => ingestParsed(p, store, cfg, hub),
@@ -251,6 +314,7 @@ export function pollGmail(cfg: LoadedConfig, store: Store, hub?: SseHub): Promis
     lastUid = mails.length === 0
       ? Math.max(result.lastUid, uidNext - 1)
       : result.lastUid;
+    result.gmailDeleted = deletedCopies;
     return result;
   })().finally(() => {
     inFlight = null;
