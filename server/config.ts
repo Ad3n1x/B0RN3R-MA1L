@@ -23,7 +23,7 @@ function csvList(v: string | undefined, def: string[]): string[] {
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: intFromString(4000),
-  APP_NAME: z.string().default('TempMail'),
+  APP_NAME: z.string().default('B0RN3R MA1L'),
   // Domains we generate addresses on. MUST be domains whose MX records point
   // at the configured inbound provider. Defaults to a clearly-local domain.
   EMAIL_DOMAINS: z.string().optional(),

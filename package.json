@@ -1,9 +1,9 @@
 {
-  "name": "tempmail",
+  "name": "b0rn3r-ma1l",
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "description": "TempMail — disposable temporary email inboxes with real inbound mail delivery.",
+  "description": "B0RN3R MA1L — disposable temporary email inboxes with real inbound mail delivery.",
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 5173",
     "dev:server": "tsx watch server/index.ts",
