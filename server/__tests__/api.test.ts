@@ -473,6 +473,20 @@ describe('gmail plus-addressing (no domain)', () => {
     ].join('\r\n'));
   }
 
+  it('serves hardening headers and no-store on API responses', async () => {
+    const res = await fetch(`${h.base}/api/config`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get('x-content-type-options')).toBe('nosniff');
+    expect(res.headers.get('x-frame-options')).toBe('DENY');
+    expect(res.headers.get('referrer-policy')).toBe('no-referrer');
+    const csp = res.headers.get('content-security-policy') ?? '';
+    expect(csp).toContain("default-src 'self'");
+    expect(csp).toContain("object-src 'none'");
+    expect(csp).toContain("frame-ancestors 'none'");
+    expect(res.headers.get('cache-control')).toContain('no-store');
+    expect(res.headers.get('x-powered-by')).toBeNull();
+  });
+
   it('isTempMailRecipient matches generated plus-addresses (legacy +tm and random tags)', () => {
     // Legacy +tm addresses (inboxes generated before randomized tags) still match.
     expect(isTempMailRecipient('operator+tmabc123@gmail.com', 'operator')).toBe(true);
