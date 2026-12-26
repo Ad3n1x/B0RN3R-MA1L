@@ -31,3 +31,15 @@ jobs:
           cat /tmp/resp.json; echo
           echo "HTTP $code"
           test "$code" = "200"
+
+      - name: Run retention cleanup
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          code=$(curl -sS -m 50 -o /tmp/resp2.json -w '%{http_code}' \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            -H "Accept: application/json" \
+            https://tempmail-ad3n1x.vercel.app/api/cron/cleanup)
+          cat /tmp/resp2.json; echo
+          echo "cleanup HTTP $code"
+          test "$code" = "200"

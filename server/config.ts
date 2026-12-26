@@ -30,6 +30,7 @@ const envSchema = z.object({
   DEFAULT_TTL_MINUTES: intFromString(60),
   ALLOWED_TTL_MINUTES: z.string().optional(),
   MAX_TTL_MINUTES: intFromString(1440),
+  MESSAGE_RETENTION_HOURS: intFromString(24),
   DATABASE_URL: z.string().optional(),
   // 'auto' = Postgres bytea when DATABASE_URL is set, in-memory otherwise.
   ATTACHMENT_STORE: z.enum(['auto', 'db', 'memory']).default('auto'),
@@ -40,7 +41,7 @@ const envSchema = z.object({
   POSTMARK_INBOUND_PASSWORD: z.string().optional(),
   POSTMARK_WEBHOOK_SECRET: z.string().optional(),
   CLOUDFLARE_WEBHOOK_SECRET: z.string().optional(),
-  // Gmail plus-addressing (no custom domain): mail to <user>+tm<tag>@gmail.com
+  // Gmail plus-addressing (no custom domain): mail to <user>+<random-tag>@gmail.com
   // is delivered into GMAIL_USER's inbox and polled via IMAP.
   GMAIL_USER: z.string().optional(),
   GMAIL_APP_PASSWORD: z.string().optional(),
@@ -77,6 +78,7 @@ export function loadConfig(overrides: Partial<z.infer<typeof envSchema>> = {}) {
     .filter((n) => Number.isFinite(n) && n > 0);
   return {
     ...parsed,
+    messageRetentionMs: Math.max(1, parsed.MESSAGE_RETENTION_HOURS) * 3600_000,
     domains,
     gmailLocalPart,
     allowedTtlMinutes: allowedTtls.length ? allowedTtls : [parsed.DEFAULT_TTL_MINUTES],

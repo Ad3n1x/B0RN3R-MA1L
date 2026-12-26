@@ -6,7 +6,7 @@ import { evaluateAttachment } from '../attachments.js';
 import { loadConfig } from '../config.js';
 import { SseHub } from '../hub.js';
 import { ingestParsed, runCleanup } from '../ingest.js';
-import { isTempMailRecipient, pollGmailOnce } from '../providers/gmail.js';
+import { findExpiredTempMailUids, generateGmailTag, isTempMailRecipient, pollGmailOnce } from '../providers/gmail.js';
 import { sanitizeEmailHtml } from '../sanitize.js';
 import { MemoryStore } from '../store.js';
 
@@ -154,7 +154,7 @@ describe('inbox lifecycle + authorization', () => {
     const secondInternal = [...h.store.inboxes.values()].find((i) => i.publicId === second.json.inbox.id)!;
     secondInternal.expiresAt = new Date(Date.now() - 1000);
     const deleted = await runCleanup(h.store);
-    expect(deleted).toBeGreaterThanOrEqual(1);
+    expect(deleted.expiredInboxesDeleted).toBeGreaterThanOrEqual(1);
     expect(h.store.inboxes.has(secondInternal.id)).toBe(false);
   });
 });
@@ -473,14 +473,43 @@ describe('gmail plus-addressing (no domain)', () => {
     ].join('\r\n'));
   }
 
-  it('isTempMailRecipient matches only our +tm pattern', () => {
+  it('isTempMailRecipient matches generated plus-addresses (legacy +tm and random tags)', () => {
+    // Legacy +tm addresses (inboxes generated before randomized tags) still match.
     expect(isTempMailRecipient('operator+tmabc123@gmail.com', 'operator')).toBe(true);
     expect(isTempMailRecipient('op.erator+tmabc123@gmail.com', 'operator')).toBe(true);
-    expect(isTempMailRecipient('OPERATOR+TMABC@GMAIL.COM', 'operator')).toBe(true);
+    expect(isTempMailRecipient('OPERATOR+TMABCDEFGH@GMAIL.COM', 'operator')).toBe(true);
+    // Randomized tags match too.
+    expect(isTempMailRecipient('operator+kivorun4821taze@gmail.com', 'operator')).toBe(true);
     expect(isTempMailRecipient('operator@gmail.com', 'operator')).toBe(false);
-    expect(isTempMailRecipient('operator+other@gmail.com', 'operator')).toBe(false);
-    expect(isTempMailRecipient('someone+tmabc123@gmail.com', 'operator')).toBe(false);
-    expect(isTempMailRecipient('operator+tmabc123@example.com', 'operator')).toBe(false);
+    expect(isTempMailRecipient('operator+other@gmail.com', 'operator')).toBe(false); // tag too short
+    expect(isTempMailRecipient('someone+kivorun4821taze@gmail.com', 'operator')).toBe(false);
+    expect(isTempMailRecipient('operator+kivorun4821taze@example.com', 'operator')).toBe(false);
+  });
+
+  it('findExpiredTempMailUids only flags old temp mail, never real mail', () => {
+    const cutoff = new Date('2026-01-02T00:00:00Z');
+    const before = new Date('2026-01-01T12:00:00Z');
+    const uids = findExpiredTempMailUids([
+      { uid: 1, internalDate: before, recipients: ['operator+kivorun4821taze@gmail.com'] }, // old temp -> delete
+      { uid: 2, internalDate: before, recipients: ['operator@gmail.com'] }, // old real mail -> keep
+      { uid: 3, internalDate: new Date('2026-01-02T01:00:00Z'), recipients: ['operator+kivorun4821taze@gmail.com'] }, // fresh temp -> keep
+      { uid: 4, internalDate: before, recipients: ['operator+tmabc1234567@gmail.com'] }, // legacy +tm -> delete
+      { uid: 5, internalDate: cutoff, recipients: ['operator+kivorun4821taze@gmail.com'] }, // exactly at cutoff -> keep
+      { uid: 6, internalDate: before, recipients: ['someone+tmabc1234567@gmail.com'] }, // other user -> keep
+      { uid: 7, internalDate: before, recipients: [] }, // no recipients -> keep
+    ], cutoff, 'operator');
+    expect(uids).toEqual([1, 4]);
+  });
+
+  it('generateGmailTag produces varied random tags that pass the recipient gate', () => {
+    const seen = new Set<string>();
+    for (let i = 0; i < 200; i++) {
+      const tag = generateGmailTag();
+      expect(tag).toMatch(/^[a-z0-9]{14,22}$/);
+      expect(isTempMailRecipient(`operator+${tag}@gmail.com`, 'operator')).toBe(true);
+      seen.add(tag);
+    }
+    expect(seen.size).toBeGreaterThan(190); // effectively never repeats
   });
 
   it('config advertises gmail.com with the gmail provider configured', async () => {
@@ -494,7 +523,7 @@ describe('gmail plus-addressing (no domain)', () => {
     const { res, json } = await createInbox(h);
     expect(res.status).toBe(201);
     const address: string = json.inbox.address;
-    expect(address).toMatch(/^operator\+tm[0-9a-z]+@gmail\.com$/);
+    expect(address).toMatch(/^operator\+[0-9a-z]{14,22}@gmail\.com$/);
 
     const ingestOne = (p: Parameters<typeof ingestParsed>[0]) => ingestParsed(p, h.store, h.cfg);
     const mailRaw = rawMail(address, 'Your code is 123456', 'msg-1@test');
@@ -530,6 +559,42 @@ describe('gmail plus-addressing (no domain)', () => {
       ingestOne, gmailLocalPart: 'operator', lastUid: 502,
     });
     expect(r3.accepted).toBe(1);
+  });
+
+  it('retention: mail older than the retention window is purged on read and by cleanup', async () => {
+    const { json } = await createInbox(h);
+    const address: string = json.inbox.address;
+    const base = {
+      provider: 'gmail', fromAddress: 'sender@test', fromName: null,
+      toAddresses: [address], ccAddresses: [], htmlBody: null, headers: {}, attachments: [],
+    };
+    const old = await ingestParsed(
+      { ...base, providerMessageId: 'ret-old@test', subject: 'ancient', textBody: 'old', receivedAt: new Date(Date.now() - 25 * 3600_000) },
+      h.store, h.cfg,
+    );
+    expect(old.status).toBe('accepted');
+    const fresh = await ingestParsed(
+      { ...base, providerMessageId: 'ret-new@test', subject: 'fresh', textBody: 'new', receivedAt: new Date() },
+      h.store, h.cfg,
+    );
+    expect(fresh.status).toBe('accepted');
+
+    // Listing the inbox purges the over-age message first.
+    const list = await (await fetch(`${h.base}/api/inboxes/${json.inbox.id}/messages`, {
+      headers: authHeaders(json.accessToken),
+    })).json();
+    expect(list.messages.map((m: { subject: string }) => m.subject)).toEqual(['fresh']);
+    expect(list.total).toBe(1);
+
+    // The cleanup job reports retention purges too.
+    await ingestParsed(
+      { ...base, providerMessageId: 'ret-old2@test', subject: 'ancient2', textBody: 'old2', receivedAt: new Date(Date.now() - 26 * 3600_000) },
+      h.store, h.cfg,
+    );
+    const cleanup = await runCleanup(h.store, undefined, h.cfg.messageRetentionMs);
+    expect(cleanup.messagesPurged).toBeGreaterThanOrEqual(1);
+    const inbox = (await h.store.getInboxByPublicId(json.inbox.id))!;
+    expect((await h.store.countMessages(inbox.id)).total).toBe(1);
   });
 
   it('admin gmail-poll: 401 unauthenticated, 400 when gmail not configured', async () => {

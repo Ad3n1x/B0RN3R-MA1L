@@ -27,6 +27,7 @@ const FALLBACK_CONFIG: PublicConfig = {
   allowedTtlMinutes: [10, 30, 60, 180, 720, 1440],
   defaultTtlMinutes: 60,
   maxTtlMinutes: 1440,
+  messageRetentionHours: 24,
   inboundConfigured: false,
   providersConfigured: [],
   devTestDelivery: false,
@@ -384,7 +385,6 @@ export default function App() {
           <a href="#/" className={view === 'inbox' ? 'active' : ''}>Inbox</a>
           <a href="#how" className={view === 'inbox' ? '' : ''}>How it works</a>
           <a href="#/guide" className={view === 'guide' ? 'active' : ''}>Operators</a>
-          <a href="#/admin" className={view === 'admin' ? 'active' : ''}>Admin</a>
         </nav>
         <div className="topbar-actions">
           {session && view === 'inbox' && (
@@ -413,7 +413,7 @@ export default function App() {
             <h1>Your address for everything<br />you <em>don&apos;t</em> want mail from.</h1>
             <p className="hero-sub">
               Generate a disposable address, paste it anywhere, and read incoming mail here.
-              When the timer runs out, the inbox and everything in it are permanently deleted.
+              When the timer runs out, the inbox and everything in it are permanently deleted — and mail older than {config.messageRetentionHours} hours is purged automatically.
             </p>
           </section>
 
@@ -458,10 +458,11 @@ export default function App() {
                   </div>
                 </div>
                 <div className="countdown" aria-label={`Inbox expires in ${formatDuration(remainingMs)}`}>
-                  <div className="countdown-bar"><span style={{ width: `${remainingPct}%` }} /></div>
-                  <span className="countdown-text">{formatDuration(remainingMs)} left</span>
+                  <div className="countdown-bar"><span className={remainingPct < 25 ? 'low' : ''} style={{ width: `${remainingPct}%` }} /></div>
+                  <span className={`countdown-text${remainingPct < 25 ? ' low' : ''}`}>{formatDuration(remainingMs)} left</span>
                   <span className="countdown-n">· {unread} unread / {total} total</span>
                 </div>
+                <p className="retention-note">Mail older than {config.messageRetentionHours} hours is deleted automatically to keep storage tidy.</p>
               </>
             ) : session ? (
               <div className="no-inbox">
@@ -689,7 +690,7 @@ export default function App() {
               <div><span>1</span><h3>Generate</h3><p>Random, unguessable addresses on verified domains. No account, no password — your access token never leaves this browser except to your own inbox.</p></div>
               <div><span>2</span><h3>Receive</h3><p>Mail arrives through a real inbound provider webhook, is parsed, deduplicated, and pushed to your open inbox in real time over SSE (with polling fallback).</p></div>
               <div><span>3</span><h3>Read safely</h3><p>HTML is sanitized on the server, remote tracking images are stripped, scripts can never run, and dangerous attachments are blocked.</p></div>
-              <div><span>4</span><h3>Disappear</h3><p>When the countdown ends, the inbox and all messages are deleted automatically. Don&apos;t use a temporary address for anything you need to keep.</p></div>
+              <div><span>4</span><h3>Disappear</h3><p>When the countdown ends, the inbox and all messages are deleted automatically — and any mail older than a day is purged even sooner. Don&apos;t use a temporary address for anything you need to keep.</p></div>
             </div>
             <p className="how-note">
               Honest limits: temporary email is for sign-up verification and one-off messages — not privacy or anonymity guarantees,
@@ -701,7 +702,7 @@ export default function App() {
       )}
 
       <footer className="footer">
-        <span>{config.appName} — disposable inboxes, deleted on schedule.</span>
+        <span>{config.appName} — disposable inboxes, deleted on schedule · mail auto-deletes after {config.messageRetentionHours}h.</span>
         <span>
           {config.inboundConfigured
             ? `Receiving via: ${config.providersConfigured.join(', ') || 'configured provider'}`
@@ -801,7 +802,7 @@ function AdminView({ toast }: { toast: (kind: Toast['kind'], text: string) => vo
             onClick={async () => {
               try {
                 const r = await api.adminGmailPoll();
-                toast('success', `Gmail check complete: fetched=${r.fetched} new=${r.accepted} duplicates=${r.duplicates} ignored=${r.ignored}.`);
+                toast('success', `Gmail check complete: fetched=${r.fetched} new=${r.accepted} duplicates=${r.duplicates} ignored=${r.ignored}, ${r.gmailDeleted} expired Gmail copies deleted.`);
                 await load();
               } catch (e) { toast('error', e instanceof Error ? e.message : 'Gmail check failed.'); }
             }}
@@ -813,7 +814,7 @@ function AdminView({ toast }: { toast: (kind: Toast['kind'], text: string) => vo
             onClick={async () => {
               try {
                 const r = await api.adminCleanup();
-                toast('success', `Cleanup complete: ${r.expiredInboxesDeleted} expired inbox(es) deleted.`);
+                toast('success', `Cleanup complete: ${r.expiredInboxesDeleted} expired inbox(es) deleted, ${r.messagesPurged} old message(s) purged.`);
                 await load();
               } catch (e) { toast('error', e instanceof Error ? e.message : 'Cleanup failed.'); }
             }}
@@ -945,10 +946,10 @@ function GuideView({ config }: { config: PublicConfig }) {
           <h2>Gmail plus-addressing <span className="tag">no domain needed</span></h2>
           <ol>
             <li>Use a Gmail account as the receiving mailbox (your own, or a dedicated one). Enable IMAP in Gmail settings and create an <em>App Password</em> (your Google account needs 2-Step Verification).</li>
-            <li>Set <code>GMAIL_USER</code> + <code>GMAIL_APP_PASSWORD</code> on the server. Generated addresses look like <code>you+tm7f3k9x@gmail.com</code> — Gmail delivers mail sent to them into that inbox.</li>
+            <li>Set <code>GMAIL_USER</code> + <code>GMAIL_APP_PASSWORD</code> on the server. Generated addresses look like <code>you+kivorun4821taze@gmail.com</code> — Gmail delivers mail sent to them into that inbox.</li>
             <li>On Render/Docker the server polls IMAP every 45s automatically. On Vercel, point a free external cron (e.g. cron-job.org, every minute) at <code>GET /api/cron/gmail-poll</code> with the <code>CRON_SECRET</code> bearer.</li>
           </ol>
-          <p className="muted">Tradeoffs: mail lands in that Gmail inbox first (a filter can auto-label it), delivery waits for the next poll, and one mailbox serves the whole deployment. Only mail to <code>+tm…</code> addresses is ingested — your real mail is ignored.</p>
+          <p className="muted">Tradeoffs: mail lands in that Gmail inbox first, and its copy there is deleted automatically once it passes the retention window — real mail in that inbox is never touched, delivery waits for the next poll, and one mailbox serves the whole deployment. Only mail to the generated <code>+…</code> addresses is ingested — your real mail is ignored.</p>
         </article>
       </div>
 
@@ -956,9 +957,9 @@ function GuideView({ config }: { config: PublicConfig }) {
         <h2>Required server configuration</h2>
         <ul className="env-list">
           <li><code>EMAIL_DOMAINS</code> — comma-separated domains matching your verified MX setup, e.g. <code>mail.your-domain.com</code></li>
-          <li><code>GMAIL_USER</code> + <code>GMAIL_APP_PASSWORD</code> — Gmail plus-addressing mode (addresses become <code>you+tm…@gmail.com</code>; overrides <code>EMAIL_DOMAINS</code>)</li>
+          <li><code>GMAIL_USER</code> + <code>GMAIL_APP_PASSWORD</code> — Gmail plus-addressing mode (addresses become <code>you+randomtag@gmail.com</code>; overrides <code>EMAIL_DOMAINS</code>)</li>
           <li><code>DATABASE_URL</code> — Postgres connection string (Supabase pooler URL recommended)</li>
-          <li><code>ADMIN_TOKEN</code> — long random secret for <code>#/admin</code> (unset = admin disabled)</li>
+          <li><code>ADMIN_TOKEN</code> — long random secret for the admin panel (unset = admin disabled)</li>
           <li><code>ADMIN_SESSION_SECRET</code> — random secret used to sign admin sessions &amp; inline-image URLs</li>
           <li>Provider secret(s) from above. Never commit these — use your host&apos;s env vars.</li>
         </ul>

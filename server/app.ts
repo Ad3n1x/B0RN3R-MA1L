@@ -7,7 +7,7 @@ import { inboundConfigured, isPlaceholderDomain, type LoadedConfig } from './con
 import { SseHub } from './hub.js';
 import { ingestParsed, runCleanup } from './ingest.js';
 import { mailgunToParsed, parseMultipart, verifyMailgunSignature } from './providers/mailgun.js';
-import { pollGmail } from './providers/gmail.js';
+import { generateGmailTag, pollGmail } from './providers/gmail.js';
 import { genericPayloadSchema, genericToParsed, verifyGenericSignature } from './providers/generic.js';
 import { postmarkToParsed, verifyPostmarkAuth } from './providers/postmark.js';
 import { clientIp, RateLimiter, rateLimitMiddleware } from './rateLimit.js';
@@ -147,6 +147,17 @@ export function createApp({ config: cfg, store, hub }: AppDeps): express.Express
     return next();
   }
 
+  // Retention housekeeping: mail older than MESSAGE_RETENTION_HOURS is
+  // purged on inbox reads so storage stays bounded even between
+  // scheduled cleanups. Cheap indexed delete; failures never break reads.
+  const purgeOldMail = async (): Promise<void> => {
+    try {
+      await store.deleteMessagesOlderThan(new Date(Date.now() - cfg.messageRetentionMs));
+    } catch {
+      // best-effort housekeeping only
+    }
+  };
+
   const ttlSchema = z.number().int().positive().optional();
   function validateTtl(ttl: number | undefined): number | null {
     const minutes = ttl ?? cfg.DEFAULT_TTL_MINUTES;
@@ -175,6 +186,7 @@ export function createApp({ config: cfg, store, hub }: AppDeps): express.Express
       allowedTtlMinutes: cfg.allowedTtlMinutes,
       defaultTtlMinutes: cfg.DEFAULT_TTL_MINUTES,
       maxTtlMinutes: cfg.MAX_TTL_MINUTES,
+      messageRetentionHours: cfg.MESSAGE_RETENTION_HOURS,
       inboundConfigured: inboundConfigured(cfg),
       providersConfigured: Object.entries(cfg.providers).filter(([, v]) => v).map(([k]) => k),
       devTestDelivery: cfg.ALLOW_DEV_TEST_DELIVERY && !cfg.isProduction,
@@ -202,10 +214,10 @@ export function createApp({ config: cfg, store, hub }: AppDeps): express.Express
       const now = new Date();
       const token = randomToken(32);
       for (let attempt = 0; attempt < 12; attempt++) {
-        // Gmail mode: plus-address on the operator's Gmail (no domain
-        // needed). The +tm<tag> form is what the poller pattern-matches.
+        // Gmail mode: random plus-address on the operator's Gmail (no
+        // domain needed). The poller pattern-matches <user>+<tag>.
         const localPart = cfg.providers.gmail
-          ? `${cfg.gmailLocalPart}+tm${randomToken(12).replace(/[^a-zA-Z0-9]/g, '').toLowerCase()}`
+          ? `${cfg.gmailLocalPart}+${generateGmailTag()}`
           : generateLocalPart();
         const inbox: Inbox = {
           id: newId(), publicId: newPublicId(),
@@ -224,6 +236,7 @@ export function createApp({ config: cfg, store, hub }: AppDeps): express.Express
 
   app.get('/api/inboxes/:inboxId', requireInbox, async (req, res, next) => {
     try {
+      await purgeOldMail();
       const counts = await store.countMessages(req.inbox!.id);
       return res.json({ inbox: publicInbox(req.inbox!), ...counts });
     } catch (e) { return next(e); }
@@ -255,6 +268,7 @@ export function createApp({ config: cfg, store, hub }: AppDeps): express.Express
   // ---- messages ---------------------------------------------------------
   app.get('/api/inboxes/:inboxId/messages', requireInbox, async (req, res, next) => {
     try {
+      await purgeOldMail();
       const limit = Math.min(Math.max(Number.parseInt(String(req.query.limit ?? '30'), 10) || 30, 1), 100);
       const beforeRaw = typeof req.query.before === 'string' ? new Date(req.query.before) : undefined;
       const before = beforeRaw && !Number.isNaN(beforeRaw.getTime()) ? beforeRaw : undefined;
@@ -492,9 +506,9 @@ export function createApp({ config: cfg, store, hub }: AppDeps): express.Express
 
   app.post('/api/admin/cleanup', requireAdmin, async (_req, res, next) => {
     try {
-      const deleted = await runCleanup(store, hub);
-      await store.recordSystemEvent('manual_cleanup', `deleted=${deleted}`);
-      return res.json({ ok: true, expiredInboxesDeleted: deleted });
+      const { expiredInboxesDeleted, messagesPurged } = await runCleanup(store, hub, cfg.messageRetentionMs);
+      await store.recordSystemEvent('manual_cleanup', `deleted=${expiredInboxesDeleted} purged=${messagesPurged}`);
+      return res.json({ ok: true, expiredInboxesDeleted, messagesPurged });
     } catch (e) { return next(e); }
   });
 
@@ -506,7 +520,7 @@ export function createApp({ config: cfg, store, hub }: AppDeps): express.Express
         return err(res, 400, 'gmail_not_configured', 'Gmail plus-addressing is not configured. Set GMAIL_USER and GMAIL_APP_PASSWORD.');
       }
       const result = await pollGmail(cfg, store, hub);
-      await store.recordSystemEvent('gmail_poll', `manual fetched=${result.fetched} accepted=${result.accepted} duplicates=${result.duplicates} dropped=${result.dropped} ignored=${result.ignored}`);
+      await store.recordSystemEvent('gmail_poll', `manual fetched=${result.fetched} accepted=${result.accepted} duplicates=${result.duplicates} dropped=${result.dropped} ignored=${result.ignored} gmailDeleted=${result.gmailDeleted}`);
       return res.json({ ok: true, ...result });
     } catch (e) {
       const msg = e instanceof Error ? e.message : 'unknown error';
@@ -524,8 +538,8 @@ export function createApp({ config: cfg, store, hub }: AppDeps): express.Express
       if (!expected || !bearer || !timingSafeStringEqual(bearer, expected)) {
         return err(res, 401, 'unauthorized', 'Unauthorized.');
       }
-      const deleted = await runCleanup(store, hub);
-      return res.json({ ok: true, expiredInboxesDeleted: deleted });
+      const { expiredInboxesDeleted, messagesPurged } = await runCleanup(store, hub, cfg.messageRetentionMs);
+      return res.json({ ok: true, expiredInboxesDeleted, messagesPurged });
     } catch (e) { return next(e); }
   });
 
@@ -545,7 +559,7 @@ export function createApp({ config: cfg, store, hub }: AppDeps): express.Express
       }
       try {
         const result = await pollGmail(cfg, store, hub);
-        await store.recordSystemEvent('gmail_poll', `fetched=${result.fetched} accepted=${result.accepted} duplicates=${result.duplicates} dropped=${result.dropped} ignored=${result.ignored}`);
+        await store.recordSystemEvent('gmail_poll', `fetched=${result.fetched} accepted=${result.accepted} duplicates=${result.duplicates} dropped=${result.dropped} ignored=${result.ignored} gmailDeleted=${result.gmailDeleted}`);
         return res.json({ ok: true, ...result });
       } catch (e) {
         await store.recordSystemEvent('gmail_poll_failed', e instanceof Error ? e.message.slice(0, 300) : 'unknown error').catch(() => undefined);

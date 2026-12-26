@@ -14,6 +14,8 @@ export interface Store {
   deleteInbox(id: string): Promise<void>;
   /** Deletes inboxes expired before `now`; returns count. */
   deleteExpiredInboxes(now: Date): Promise<number>;
+  /** Deletes messages received before `before` (retention purge); returns count. */
+  deleteMessagesOlderThan(before: Date): Promise<number>;
   insertMessage(msg: Message, attachmentContents?: Map<string, Buffer>): Promise<'inserted' | 'duplicate'>;
   listMessageSummaries(inboxId: string, limit: number, before?: Date): Promise<MessageSummary[]>;
   getMessage(inboxId: string, publicId: string): Promise<Message | null>;
@@ -91,6 +93,11 @@ export class MemoryStore implements Store {
     const expired = [...this.inboxes.values()].filter((i) => i.expiresAt <= now);
     for (const i of expired) await this.deleteInbox(i.id);
     return expired.length;
+  }
+  async deleteMessagesOlderThan(before: Date): Promise<number> {
+    const old = [...this.messages.values()].filter((m) => m.receivedAt < before);
+    old.forEach((m) => this.removeMessage(m));
+    return old.length;
   }
   async insertMessage(msg: Message, attachmentContents?: Map<string, Buffer>): Promise<'inserted' | 'duplicate'> {
     if (this.dedup.has(msg.dedupKey)) return 'duplicate';
