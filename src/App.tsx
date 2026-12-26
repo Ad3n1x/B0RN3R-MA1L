@@ -804,7 +804,7 @@ function AdminView({ toast }: { toast: (kind: Toast['kind'], text: string) => vo
                 toast('success', `Gmail check complete: fetched=${r.fetched} new=${r.accepted} duplicates=${r.duplicates} ignored=${r.ignored}.`);
                 await load();
               } catch (e) { toast('error', e instanceof Error ? e.message : 'Gmail check failed.'); }
-            }
+            }}
           >
             Check Gmail now
           </button>
