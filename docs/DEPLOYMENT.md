@@ -15,7 +15,7 @@ Both need: (1) a PostgreSQL database, (2) a domain you own with MX records point
 ## Option A — Render (Docker, recommended)
 
 1. Push the repo; in Render create a **Web Service** from it. The included `render.yaml` blueprint (Dockerfile, health check `/api/health`) does the rest, or configure manually: build `docker build -t tempmail .`, start `node dist-server/server/index.js`, port from `$PORT`.
-2. Set env vars: `NODE_ENV=production`, `EMAIL_DOMAINS=mail.yourdomain.com`, `DATABASE_URL`, one provider secret (`MAILGUN_SIGNING_KEY` / Postmark pair / `CLOUDFLARE_WEBHOOK_SECRET`), `ADMIN_TOKEN` + `ADMIN_SESSION_SECRET` (long random values, e.g. `openssl rand -hex 32`), `IP_HASH_SALT`, `TRUST_PROXY=true`.
+2. Set env vars: `NODE_ENV=production` (Render sets it at runtime; the Dockerfile installs devDependencies explicitly for the build), `EMAIL_DOMAINS=mail.yourdomain.com`, `DATABASE_URL`, one provider secret (`MAILGUN_SIGNING_KEY` / Postmark pair / `CLOUDFLARE_WEBHOOK_SECRET`), `ADMIN_TOKEN` + `ADMIN_SESSION_SECRET` (long random values, e.g. `openssl rand -hex 32`), `IP_HASH_SALT`, `TRUST_PROXY=true`.
 3. Point your provider webhook at `https://<your-render-service>/api/webhooks/<provider>` (see `docs/PROVIDERS.md`).
 4. Verify: `curl https://<service>/api/health` → `inboundConfigured: true`.
 
