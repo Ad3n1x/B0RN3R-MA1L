@@ -60,5 +60,18 @@ async function ensureInitialized(): Promise<void> {
 export default async function handler(req: IncomingMessage, res: ServerResponse): Promise<void> {
   await ensureInitialized();
   const { app } = getApp();
+  // Vercel rewrites /api/* to this function as /api/index.ts?path=<rest>.
+  // Restore the original /api/<rest> path (keeping any other query params)
+  // so Express routing sees the URL the client actually requested. When
+  // Vercel already preserves the original URL this is a no-op.
+  try {
+    const url = new URL(req.url ?? '/', 'http://localhost');
+    const pathParam = url.searchParams.get('path');
+    if ((url.pathname === '/api/index.ts' || url.pathname === '/api/index') && pathParam !== null) {
+      url.pathname = `/api/${pathParam}`.replace(/\/{2,}/g, '/');
+      url.searchParams.delete('path');
+      req.url = `${url.pathname}${url.search}`;
+    }
+  } catch { /* keep original url */ }
   app(req, res);
 }
