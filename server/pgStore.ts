@@ -110,8 +110,10 @@ function toMessage(r: Row, atts: AttachmentMeta[]): Message {
 export class PgStore implements Store {
   kind = 'postgres' as const;
   readonly pool: pg.Pool;
-  constructor(connectionString: string) {
-    this.pool = new pg.Pool({
+  constructor(connectionString: string, pool?: pg.Pool) {
+    // Optional injected pool exists so tests can run against an in-process
+    // Postgres-compatible engine (pg-mem) without a live server.
+    this.pool = pool ?? new pg.Pool({
       connectionString,
       max: process.env.PG_POOL_MAX ? Number.parseInt(process.env.PG_POOL_MAX, 10) : 5,
       ssl: connectionString.includes('supabase') || connectionString.includes('sslmode=require')
@@ -189,9 +191,15 @@ export class PgStore implements Store {
   private async attachmentsFor(messageIds: string[]): Promise<Map<string, AttachmentMeta[]>> {
     const map = new Map<string, AttachmentMeta[]>();
     if (!messageIds.length) return map;
+    // Expanded placeholders instead of an array parameter: universally
+    // supported by drivers/poolers. Ids come from DB rows and are bound as
+    // parameters, never interpolated.
+    const placeholders = messageIds.map((_, i) => `$${i + 1}`).join(', ');
     const { rows } = await this.pool.query(
-      'SELECT * FROM attachments WHERE message_id = ANY($1::uuid[]) ORDER BY filename',
-      [messageIds],
+      `SELECT id, public_id, message_id, filename, mime_type, size, storage_key, content_id,
+              is_inline, rejected, reject_reason
+       FROM attachments WHERE message_id IN (${placeholders}) ORDER BY filename`,
+      messageIds,
     );
     for (const r of rows) {
       const a = toAttachment(r);
