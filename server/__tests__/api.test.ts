@@ -6,7 +6,7 @@ import { evaluateAttachment } from '../attachments.js';
 import { loadConfig } from '../config.js';
 import { SseHub } from '../hub.js';
 import { ingestParsed, runCleanup } from '../ingest.js';
-import { isTempMailRecipient, pollGmailOnce } from '../providers/gmail.js';
+import { generateGmailTag, isTempMailRecipient, pollGmailOnce } from '../providers/gmail.js';
 import { sanitizeEmailHtml } from '../sanitize.js';
 import { MemoryStore } from '../store.js';
 
@@ -473,14 +473,28 @@ describe('gmail plus-addressing (no domain)', () => {
     ].join('\r\n'));
   }
 
-  it('isTempMailRecipient matches only our +tm pattern', () => {
+  it('isTempMailRecipient matches generated plus-addresses (legacy +tm and random tags)', () => {
+    // Legacy +tm addresses (inboxes generated before randomized tags) still match.
     expect(isTempMailRecipient('operator+tmabc123@gmail.com', 'operator')).toBe(true);
     expect(isTempMailRecipient('op.erator+tmabc123@gmail.com', 'operator')).toBe(true);
-    expect(isTempMailRecipient('OPERATOR+TMABC@GMAIL.COM', 'operator')).toBe(true);
+    expect(isTempMailRecipient('OPERATOR+TMABCDEFGH@GMAIL.COM', 'operator')).toBe(true);
+    // Randomized tags match too.
+    expect(isTempMailRecipient('operator+kivorun4821taze@gmail.com', 'operator')).toBe(true);
     expect(isTempMailRecipient('operator@gmail.com', 'operator')).toBe(false);
-    expect(isTempMailRecipient('operator+other@gmail.com', 'operator')).toBe(false);
-    expect(isTempMailRecipient('someone+tmabc123@gmail.com', 'operator')).toBe(false);
-    expect(isTempMailRecipient('operator+tmabc123@example.com', 'operator')).toBe(false);
+    expect(isTempMailRecipient('operator+other@gmail.com', 'operator')).toBe(false); // tag too short
+    expect(isTempMailRecipient('someone+kivorun4821taze@gmail.com', 'operator')).toBe(false);
+    expect(isTempMailRecipient('operator+kivorun4821taze@example.com', 'operator')).toBe(false);
+  });
+
+  it('generateGmailTag produces varied random tags that pass the recipient gate', () => {
+    const seen = new Set<string>();
+    for (let i = 0; i < 200; i++) {
+      const tag = generateGmailTag();
+      expect(tag).toMatch(/^[a-z0-9]{14,22}$/);
+      expect(isTempMailRecipient(`operator+${tag}@gmail.com`, 'operator')).toBe(true);
+      seen.add(tag);
+    }
+    expect(seen.size).toBeGreaterThan(190); // effectively never repeats
   });
 
   it('config advertises gmail.com with the gmail provider configured', async () => {
@@ -494,7 +508,7 @@ describe('gmail plus-addressing (no domain)', () => {
     const { res, json } = await createInbox(h);
     expect(res.status).toBe(201);
     const address: string = json.inbox.address;
-    expect(address).toMatch(/^operator\+tm[0-9a-z]+@gmail\.com$/);
+    expect(address).toMatch(/^operator\+[0-9a-z]{14,22}@gmail\.com$/);
 
     const ingestOne = (p: Parameters<typeof ingestParsed>[0]) => ingestParsed(p, h.store, h.cfg);
     const mailRaw = rawMail(address, 'Your code is 123456', 'msg-1@test');

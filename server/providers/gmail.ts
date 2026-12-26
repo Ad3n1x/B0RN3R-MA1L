@@ -1,3 +1,4 @@
+import { randomInt } from 'node:crypto';
 import { ImapFlow } from 'imapflow';
 import { simpleParser } from 'mailparser';
 import type { LoadedConfig } from '../config.js';
@@ -10,13 +11,13 @@ import type { ParsedInbound } from '../types.js';
  * Gmail plus-addressing inbound provider — needs NO custom domain.
  *
  * How it works: anyone on the internet can send mail to
- * `<gmail-user>+tm<random>@gmail.com` and Gmail delivers it into that
+ * `<gmail-user>+<random-tag>@gmail.com` and Gmail delivers it into that
  * account's inbox (plus-addressing is standard Gmail behaviour; dots in
  * the local part are ignored too). TempMail generates inboxes with such
  * addresses, then polls the operator's Gmail inbox over IMAP, picks out
- * messages addressed to `<user>+tm…@gmail.com`, and feeds them into the
+ * messages addressed to `<user>+<random-tag>@gmail.com`, and feeds them into the
  * shared ingest pipeline. Everything else in the mailbox (the operator's
- * real mail) is ignored by the `+tm` recipient pattern gate.
+ * real mail) is ignored by the generated-address pattern gate.
  *
  * Honest tradeoffs vs a real domain provider:
  * - Mail physically lands in the operator's Gmail inbox first (visible
@@ -59,15 +60,50 @@ function addrList(v: unknown): Addr[] {
 
 /**
  * True when `address` is one of our generated plus-addresses:
- * `<gmailLocalPart>+tm<tag>@gmail.com` (case-insensitive; dots anywhere
- * in the local part are ignored, matching Gmail's delivery rules).
+ * `<gmailLocalPart>+<randomTag>@gmail.com` (case-insensitive; dots
+ * anywhere in the local part are ignored, matching Gmail's delivery
+ * rules). Older `+tm…` addresses still match. The tag must be a
+ * reasonably long alphanumeric string: generated tags are random
+ * syllables/digits (see generateGmailTag), so addresses look like
+ * ordinary human plus-addresses instead of a fixed `+tm<token>`
+ * template — while ingest still requires an exact match with a live
+ * generated inbox, so loose pattern-matching here is safe.
  */
 export function isTempMailRecipient(address: string, gmailLocalPart: string): boolean {
   const m = address.toLowerCase().trim().match(/^([^@\s]+)@gmail\.com$/);
   if (!m) return false;
   const local = m[1]!.replace(/\./g, '');
   const base = gmailLocalPart.toLowerCase().replace(/\./g, '');
-  return local.startsWith(`${base}+tm`);
+  if (!local.startsWith(`${base}+`)) return false;
+  const tag = local.slice(base.length + 1);
+  return /^[a-z0-9]{8,40}$/.test(tag);
+}
+
+const TAG_SYLLABLES = [
+  'ba', 'bo', 'de', 'fi', 'ga', 'ho', 'ju', 'ka', 'ke', 'ko', 'lo', 'lu',
+  'ma', 'mi', 'mo', 'na', 'no', 'nu', 'pi', 'po', 'qu', 'ra', 're', 'ri',
+  'ru', 'sa', 'se', 'so', 'ta', 'ti', 'to', 'tu', 'va', 've', 'vi', 'vo',
+  'wa', 'xa', 'yo', 'yu', 'ze', 'zu',
+] as const;
+const TAG_ALPHABET = 'abcdefghijklmnopqrstuvwxyz0123456789';
+
+/**
+ * Random plus-tag for a new Gmail-mode inbox, e.g. `kivorun4821taze`.
+ * Pronounceable syllables + digits + a random suffix, with a variable
+ * length (14–22 chars), so generated addresses look like ordinary
+ * human plus-addresses rather than a fixed `+tm<token>` template.
+ * The mechanism underneath is unchanged: Gmail delivers any
+ * `<user>+<tag>@gmail.com` into the same mailbox.
+ */
+export function generateGmailTag(): string {
+  let tag = '';
+  const syllables = 4 + randomInt(3); // 4–6
+  for (let i = 0; i < syllables; i++) tag += TAG_SYLLABLES[randomInt(TAG_SYLLABLES.length)];
+  const digits = 3 + randomInt(3); // 3–5
+  for (let i = 0; i < digits; i++) tag += String(randomInt(10));
+  const suffix = 3 + randomInt(3); // 3–5
+  for (let i = 0; i < suffix; i++) tag += TAG_ALPHABET[randomInt(TAG_ALPHABET.length)];
+  return tag;
 }
 
 export async function rawToParsed(
@@ -112,7 +148,7 @@ export async function rawToParsed(
 
 /**
  * One poll round with injectable fetch/ingest (unit-testable without IMAP).
- * Only messages whose recipients match our `+tm` pattern are ingested;
+ * Only messages whose recipients match our generated-address pattern are ingested;
  * the rest of the mailbox is counted as `ignored` and left untouched.
  * (Bodies are fetched with BODY.PEEK, so \Seen state is not modified.)
  */

@@ -384,7 +384,6 @@ export default function App() {
           <a href="#/" className={view === 'inbox' ? 'active' : ''}>Inbox</a>
           <a href="#how" className={view === 'inbox' ? '' : ''}>How it works</a>
           <a href="#/guide" className={view === 'guide' ? 'active' : ''}>Operators</a>
-          <a href="#/admin" className={view === 'admin' ? 'active' : ''}>Admin</a>
         </nav>
         <div className="topbar-actions">
           {session && view === 'inbox' && (
@@ -945,10 +944,10 @@ function GuideView({ config }: { config: PublicConfig }) {
           <h2>Gmail plus-addressing <span className="tag">no domain needed</span></h2>
           <ol>
             <li>Use a Gmail account as the receiving mailbox (your own, or a dedicated one). Enable IMAP in Gmail settings and create an <em>App Password</em> (your Google account needs 2-Step Verification).</li>
-            <li>Set <code>GMAIL_USER</code> + <code>GMAIL_APP_PASSWORD</code> on the server. Generated addresses look like <code>you+tm7f3k9x@gmail.com</code> — Gmail delivers mail sent to them into that inbox.</li>
+            <li>Set <code>GMAIL_USER</code> + <code>GMAIL_APP_PASSWORD</code> on the server. Generated addresses look like <code>you+kivorun4821taze@gmail.com</code> — Gmail delivers mail sent to them into that inbox.</li>
             <li>On Render/Docker the server polls IMAP every 45s automatically. On Vercel, point a free external cron (e.g. cron-job.org, every minute) at <code>GET /api/cron/gmail-poll</code> with the <code>CRON_SECRET</code> bearer.</li>
           </ol>
-          <p className="muted">Tradeoffs: mail lands in that Gmail inbox first (a filter can auto-label it), delivery waits for the next poll, and one mailbox serves the whole deployment. Only mail to <code>+tm…</code> addresses is ingested — your real mail is ignored.</p>
+          <p className="muted">Tradeoffs: mail lands in that Gmail inbox first (a filter can auto-label it), delivery waits for the next poll, and one mailbox serves the whole deployment. Only mail to the generated <code>+…</code> addresses is ingested — your real mail is ignored.</p>
         </article>
       </div>
 
@@ -956,9 +955,9 @@ function GuideView({ config }: { config: PublicConfig }) {
         <h2>Required server configuration</h2>
         <ul className="env-list">
           <li><code>EMAIL_DOMAINS</code> — comma-separated domains matching your verified MX setup, e.g. <code>mail.your-domain.com</code></li>
-          <li><code>GMAIL_USER</code> + <code>GMAIL_APP_PASSWORD</code> — Gmail plus-addressing mode (addresses become <code>you+tm…@gmail.com</code>; overrides <code>EMAIL_DOMAINS</code>)</li>
+          <li><code>GMAIL_USER</code> + <code>GMAIL_APP_PASSWORD</code> — Gmail plus-addressing mode (addresses become <code>you+randomtag@gmail.com</code>; overrides <code>EMAIL_DOMAINS</code>)</li>
           <li><code>DATABASE_URL</code> — Postgres connection string (Supabase pooler URL recommended)</li>
-          <li><code>ADMIN_TOKEN</code> — long random secret for <code>#/admin</code> (unset = admin disabled)</li>
+          <li><code>ADMIN_TOKEN</code> — long random secret for the admin panel (unset = admin disabled)</li>
           <li><code>ADMIN_SESSION_SECRET</code> — random secret used to sign admin sessions &amp; inline-image URLs</li>
           <li>Provider secret(s) from above. Never commit these — use your host&apos;s env vars.</li>
         </ul>

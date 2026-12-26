@@ -60,15 +60,15 @@ Notes: most moving parts (IAM, S3 lifecycle, Lambda) but SES receiving is inexpe
 If you have no domain (or don't want one), mail can still be received:
 Gmail delivers anything sent to `<your-address>+<tag>@gmail.com` into your
 inbox. TempMail generates addresses in exactly that form
-(`you+tm<random>@gmail.com`), then polls the mailbox over IMAP and ingests
-only messages matching the `+tm…` pattern — your real mail is ignored.
+(`you+<random-tag>@gmail.com`), then polls the mailbox over IMAP and ingests
+only messages matching the generated-address pattern — your real mail is ignored.
 
 1. Use a Gmail account as the receiving mailbox (a dedicated one is cleaner:
    all temp mail lands there first). In Gmail settings enable IMAP, and under
    Google Account → Security create an **App Password** (requires 2-Step
    Verification on the account).
 2. Set on the server: `GMAIL_USER=you@gmail.com`, `GMAIL_APP_PASSWORD=<app password>`.
-   This makes the app generate `you+tm…@gmail.com` addresses and overrides
+   This makes the app generate `you+<random>@gmail.com` addresses and overrides
    `EMAIL_DOMAINS`.
 3. Polling cadence:
    - **Render/Docker (long-lived):** automatic every 45 seconds — nothing to do.
@@ -82,7 +82,7 @@ first (add a Gmail filter to auto-label/skip existing mail), latency is up to
 one poll interval instead of instant webhooks, one mailbox = one deployment
 identity, and the address visibly is a Gmail plus-address. Volume/abuse limits
 are Gmail's. Dots in the local part are ignored by Gmail delivery, and the
-poller matches accordingly (`op.erator+tm…@gmail.com` still lands).
+poller matches accordingly (`op.erator+<tag>@gmail.com` still lands).
 
 ## After connecting any provider — verify end-to-end
 

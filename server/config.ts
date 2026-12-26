@@ -40,7 +40,7 @@ const envSchema = z.object({
   POSTMARK_INBOUND_PASSWORD: z.string().optional(),
   POSTMARK_WEBHOOK_SECRET: z.string().optional(),
   CLOUDFLARE_WEBHOOK_SECRET: z.string().optional(),
-  // Gmail plus-addressing (no custom domain): mail to <user>+tm<tag>@gmail.com
+  // Gmail plus-addressing (no custom domain): mail to <user>+<random-tag>@gmail.com
   // is delivered into GMAIL_USER's inbox and polled via IMAP.
   GMAIL_USER: z.string().optional(),
   GMAIL_APP_PASSWORD: z.string().optional(),

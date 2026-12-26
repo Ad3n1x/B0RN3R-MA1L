@@ -7,7 +7,7 @@ import { inboundConfigured, isPlaceholderDomain, type LoadedConfig } from './con
 import { SseHub } from './hub.js';
 import { ingestParsed, runCleanup } from './ingest.js';
 import { mailgunToParsed, parseMultipart, verifyMailgunSignature } from './providers/mailgun.js';
-import { pollGmail } from './providers/gmail.js';
+import { generateGmailTag, pollGmail } from './providers/gmail.js';
 import { genericPayloadSchema, genericToParsed, verifyGenericSignature } from './providers/generic.js';
 import { postmarkToParsed, verifyPostmarkAuth } from './providers/postmark.js';
 import { clientIp, RateLimiter, rateLimitMiddleware } from './rateLimit.js';
@@ -202,10 +202,10 @@ export function createApp({ config: cfg, store, hub }: AppDeps): express.Express
       const now = new Date();
       const token = randomToken(32);
       for (let attempt = 0; attempt < 12; attempt++) {
-        // Gmail mode: plus-address on the operator's Gmail (no domain
-        // needed). The +tm<tag> form is what the poller pattern-matches.
+        // Gmail mode: random plus-address on the operator's Gmail (no
+        // domain needed). The poller pattern-matches <user>+<tag>.
         const localPart = cfg.providers.gmail
-          ? `${cfg.gmailLocalPart}+tm${randomToken(12).replace(/[^a-zA-Z0-9]/g, '').toLowerCase()}`
+          ? `${cfg.gmailLocalPart}+${generateGmailTag()}`
           : generateLocalPart();
         const inbox: Inbox = {
           id: newId(), publicId: newPublicId(),
