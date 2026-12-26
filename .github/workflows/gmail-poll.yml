@@ -1,0 +1,33 @@
+name: TempMail Gmail poll
+
+# Gmail-mode TempMail on Vercel needs something to poke
+# GET /api/cron/gmail-poll regularly: each poke runs one IMAP poll and
+# ingests any new +tm… mail. Vercel's Hobby cron only runs daily, so this
+# free GitHub Actions schedule does it instead (every ~5 minutes;
+# GitHub may delay scheduled runs at peak times). Manual runs via the
+# workflow_dispatch button / `gh workflow run gmail-poll.yml` also work.
+# Auth: repository secret CRON_SECRET (must match the Vercel env var).
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  poll:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Trigger Gmail poll
+        env:
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          code=$(curl -sS -m 50 -o /tmp/resp.json -w '%{http_code}' \
+            -H "Authorization: Bearer $CRON_SECRET" \
+            -H "Accept: application/json" \
+            https://tempmail-ad3n1x.vercel.app/api/cron/gmail-poll)
+          cat /tmp/resp.json; echo
+          echo "HTTP $code"
+          test "$code" = "200"

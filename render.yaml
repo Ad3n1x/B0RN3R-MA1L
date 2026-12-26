@@ -1,0 +1,39 @@
+# Render Blueprint — single long-lived service (API + built frontend + SSE).
+# Create the service from this repo, then set the secret env vars in the
+# Render dashboard (sync: false = you provide the value, never committed).
+services:
+  - type: web
+    name: tempmail
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: APP_NAME
+        value: TempMail
+      - key: EMAIL_DOMAINS
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: MAILGUN_SIGNING_KEY
+        sync: false
+      - key: POSTMARK_INBOUND_USERNAME
+        sync: false
+      - key: POSTMARK_INBOUND_PASSWORD
+        sync: false
+      - key: POSTMARK_WEBHOOK_SECRET
+        sync: false
+      - key: CLOUDFLARE_WEBHOOK_SECRET
+        sync: false
+      - key: ADMIN_TOKEN
+        sync: false
+      - key: ADMIN_SESSION_SECRET
+        sync: false
+      - key: CRON_SECRET
+        sync: false
+      - key: IP_HASH_SALT
+        sync: false
+      - key: TRUST_PROXY
+        value: "true"

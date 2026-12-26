@@ -1,0 +1,223 @@
+import { ImapFlow } from 'imapflow';
+import { simpleParser } from 'mailparser';
+import type { LoadedConfig } from '../config.js';
+import type { SseHub } from '../hub.js';
+import { ingestParsed } from '../ingest.js';
+import type { Store } from '../store.js';
+import type { ParsedInbound } from '../types.js';
+
+/**
+ * Gmail plus-addressing inbound provider — needs NO custom domain.
+ *
+ * How it works: anyone on the internet can send mail to
+ * `<gmail-user>+tm<random>@gmail.com` and Gmail delivers it into that
+ * account's inbox (plus-addressing is standard Gmail behaviour; dots in
+ * the local part are ignored too). TempMail generates inboxes with such
+ * addresses, then polls the operator's Gmail inbox over IMAP, picks out
+ * messages addressed to `<user>+tm…@gmail.com`, and feeds them into the
+ * shared ingest pipeline. Everything else in the mailbox (the operator's
+ * real mail) is ignored by the `+tm` recipient pattern gate.
+ *
+ * Honest tradeoffs vs a real domain provider:
+ * - Mail physically lands in the operator's Gmail inbox first (visible
+ *   there, counts against storage; a Gmail filter can auto-label it).
+ * - Polling latency: up to one poll interval (45s on long-lived hosts;
+ *   on Vercel, however often your external cron pings the poll endpoint).
+ * - Requires IMAP enabled + an app password (Google account with
+ *   2-Step Verification). One mailbox serves the whole deployment.
+ * - The address is recognisably a Gmail plus-address.
+ *
+ * On long-lived hosts (Render/Docker) server/index.ts polls every 45s.
+ * On Vercel, point any free external cron (e.g. cron-job.org, every
+ * minute) at `GET /api/cron/gmail-poll` with the CRON_SECRET bearer —
+ * Vercel's own Hobby cron only runs daily, which is too slow for mail.
+ */
+
+export interface RawMailMessage {
+  uid: number;
+  source: Buffer;
+}
+
+export interface GmailPollResult {
+  fetched: number;
+  accepted: number;
+  duplicates: number;
+  dropped: number;
+  ignored: number;
+  lastUid: number;
+}
+
+type Addr = { address: string; name?: string };
+
+function addrList(v: unknown): Addr[] {
+  if (!v) return [];
+  if (Array.isArray(v)) return v.flatMap((item: any) => addrList(item));
+  const obj = v as { value?: Addr[]; address?: string; name?: string };
+  if (Array.isArray(obj.value)) return obj.value;
+  return obj.address ? [obj as Addr] : [];
+}
+
+/**
+ * True when `address` is one of our generated plus-addresses:
+ * `<gmailLocalPart>+tm<tag>@gmail.com` (case-insensitive; dots anywhere
+ * in the local part are ignored, matching Gmail's delivery rules).
+ */
+export function isTempMailRecipient(address: string, gmailLocalPart: string): boolean {
+  const m = address.toLowerCase().trim().match(/^([^@\s]+)@gmail\.com$/);
+  if (!m) return false;
+  const local = m[1]!.replace(/\./g, '');
+  const base = gmailLocalPart.toLowerCase().replace(/\./g, '');
+  return local.startsWith(`${base}+tm`);
+}
+
+export async function rawToParsed(
+  source: Buffer,
+  uid: number,
+): Promise<{ parsed: ParsedInbound; deliveredTo: string | null }> {
+  const mail = await simpleParser(source);
+  const from = addrList(mail.from)[0];
+  const headers: Record<string, string> = Object.fromEntries(
+    (mail.headerLines ?? []).map((h) => [h.key, h.line]),
+  );
+  const deliveredHeader = headers['delivered-to'] ?? '';
+  const deliveredTo =
+    deliveredHeader.match(/<([^>]+)>/)?.[1] ??
+    (deliveredHeader.includes('@') ? deliveredHeader.trim().toLowerCase() : null);
+  return {
+    parsed: {
+      provider: 'gmail',
+      // Message-ID is stable across re-polls (ingest dedups on it); the
+      // UID fallback is also stable per mailbox.
+      providerMessageId: typeof mail.messageId === 'string' ? mail.messageId : `gmail-uid-${uid}`,
+      fromAddress: (from?.address ?? '').toLowerCase(),
+      fromName: from?.name ?? null,
+      toAddresses: addrList(mail.to).map((a) => a.address.toLowerCase()),
+      ccAddresses: addrList(mail.cc).map((a) => a.address.toLowerCase()),
+      subject: mail.subject ?? '(no subject)',
+      textBody: mail.text ?? '',
+      htmlBody: typeof mail.html === 'string' ? mail.html : null,
+      headers,
+      receivedAt: mail.date ?? undefined,
+      attachments: mail.attachments.map((a) => ({
+        filename: a.filename ?? 'attachment',
+        mimeType: a.contentType || 'application/octet-stream',
+        content: a.content,
+        contentId: a.contentId ?? null,
+        isInline: a.contentDisposition === 'inline',
+      })),
+    },
+    deliveredTo,
+  };
+}
+
+/**
+ * One poll round with injectable fetch/ingest (unit-testable without IMAP).
+ * Only messages whose recipients match our `+tm` pattern are ingested;
+ * the rest of the mailbox is counted as `ignored` and left untouched.
+ * (Bodies are fetched with BODY.PEEK, so \Seen state is not modified.)
+ */
+export async function pollGmailOnce(opts: {
+  fetchRaw: () => Promise<RawMailMessage[]>;
+  ingestOne: (p: ParsedInbound) => Promise<{ status: string }>;
+  gmailLocalPart: string;
+  lastUid: number;
+}): Promise<GmailPollResult> {
+  const raws = await opts.fetchRaw();
+  const result: GmailPollResult = {
+    fetched: raws.length,
+    accepted: 0,
+    duplicates: 0,
+    dropped: 0,
+    ignored: 0,
+    lastUid: opts.lastUid,
+  };
+  for (const raw of raws) {
+    result.lastUid = Math.max(result.lastUid, raw.uid);
+    const { parsed, deliveredTo } = await rawToParsed(raw.source, raw.uid);
+    const candidates = [...parsed.toAddresses, ...parsed.ccAddresses, ...(deliveredTo ? [deliveredTo] : [])];
+    if (!candidates.some((a) => isTempMailRecipient(a, opts.gmailLocalPart))) {
+      result.ignored += 1;
+      continue;
+    }
+    const r = await opts.ingestOne(parsed);
+    if (r.status === 'accepted') result.accepted += 1;
+    else if (r.status === 'duplicate') result.duplicates += 1;
+    else result.dropped += 1;
+  }
+  return result;
+}
+
+const FIRST_POLL_WINDOW = 100;
+const MAX_PER_POLL = 50;
+
+async function fetchGmailRaw(
+  user: string,
+  password: string,
+  lastUid: number,
+): Promise<{ mails: RawMailMessage[]; uidNext: number }> {
+  const client = new ImapFlow({
+    host: 'imap.gmail.com',
+    port: 993,
+    secure: true,
+    auth: { user, pass: password },
+    logger: false,
+    socketTimeout: 30_000,
+  });
+  await client.connect();
+  try {
+    const lock = await client.getMailboxLock('INBOX');
+    try {
+      const status = await client.status('INBOX', { uidNext: true });
+      const uidNext = status && status.uidNext ? status.uidNext : 1;
+      // First poll on a fresh instance: only look at the most recent
+      // window (older mail predates this deployment/inbox anyway, and
+      // ingest dedup makes any overlap harmless).
+      const from = lastUid > 0 ? lastUid + 1 : Math.max(1, uidNext - FIRST_POLL_WINDOW);
+      const mails: RawMailMessage[] = [];
+      if (from < uidNext) {
+        for await (const msg of client.fetch({ uid: `${from}:*` }, { uid: true, source: true }, { uid: true })) {
+          if (msg.source) mails.push({ uid: msg.uid, source: Buffer.from(msg.source) });
+          if (mails.length >= MAX_PER_POLL) break;
+        }
+      }
+      return { mails, uidNext };
+    } finally {
+      lock.release();
+    }
+  } finally {
+    await client.logout().catch(() => undefined);
+  }
+}
+
+// Process-local UID watermark + single-flight guard. On serverless there
+// may be several warm instances; each tracks its own watermark and the
+// store's dedup key keeps concurrent polls idempotent.
+let lastUid = 0;
+let inFlight: Promise<GmailPollResult> | null = null;
+
+export function pollGmail(cfg: LoadedConfig, store: Store, hub?: SseHub): Promise<GmailPollResult> {
+  if (inFlight) return inFlight;
+  inFlight = (async (): Promise<GmailPollResult> => {
+    const user = cfg.GMAIL_USER!;
+    // App passwords are displayed in space-separated groups; strip
+    // whitespace so copy/paste variants still authenticate.
+    const password = cfg.GMAIL_APP_PASSWORD!.replace(/\s+/g, '');
+    const { mails, uidNext } = await fetchGmailRaw(user, password, lastUid);
+    const result = await pollGmailOnce({
+      fetchRaw: async () => mails,
+      ingestOne: (p) => ingestParsed(p, store, cfg, hub),
+      gmailLocalPart: cfg.gmailLocalPart,
+      lastUid,
+    });
+    // Advance past everything fetched (ignored personal mail included).
+    // If nothing was fetched, jump the watermark to the current tail so
+    // the next poll only looks at genuinely new mail.
+    lastUid = mails.length === 0
+      ? Math.max(result.lastUid, uidNext - 1)
+      : result.lastUid;
+    return result;
+  })().finally(() => {
+    inFlight = null;
+  });
+  return inFlight;
+}

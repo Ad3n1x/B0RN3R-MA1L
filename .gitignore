@@ -1,0 +1,14 @@
+node_modules/
+dist/
+dist-server/
+.env
+.env.*
+!.env.example
+.vercel/
+.wrangler/
+cloudflare-worker/node_modules/
+data/
+*.log
+coverage/
+__pycache__/
+*.pyc
