@@ -795,6 +795,20 @@ function AdminView({ toast }: { toast: (kind: Toast['kind'], text: string) => vo
         <div className="admin-head-actions">
           <button type="button" className="btn" onClick={() => void load()} disabled={loading}>Refresh</button>
           <button
+            type="button"
+            className="btn"
+            disabled={loading}
+            onClick={async () => {
+              try {
+                const r = await api.adminGmailPoll();
+                toast('success', `Gmail check complete: fetched=${r.fetched} new=${r.accepted} duplicates=${r.duplicates} ignored=${r.ignored}.`);
+                await load();
+              } catch (e) { toast('error', e instanceof Error ? e.message : 'Gmail check failed.'); }
+            }
+          >
+            Check Gmail now
+          </button>
+          <button
             type="button" className="btn btn-primary"
             onClick={async () => {
               try {

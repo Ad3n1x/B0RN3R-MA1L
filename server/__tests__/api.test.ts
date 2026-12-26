@@ -532,6 +532,23 @@ describe('gmail plus-addressing (no domain)', () => {
     expect(r3.accepted).toBe(1);
   });
 
+  it('admin gmail-poll: 401 unauthenticated, 400 when gmail not configured', async () => {
+    expect((await fetch(`${h.base}/api/admin/gmail-poll`, { method: 'POST' })).status).toBe(401);
+    const plain = await start({ GMAIL_USER: '', GMAIL_APP_PASSWORD: '' });
+    try {
+      const login = await fetch(`${plain.base}/api/admin/login`, {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: 'admin-token-123' }),
+      });
+      expect(login.status).toBe(200);
+      const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0]!;
+      const res = await fetch(`${plain.base}/api/admin/gmail-poll`, { method: 'POST', headers: { cookie } });
+      expect(res.status).toBe(400);
+      expect((await res.json()).error.code).toBe('gmail_not_configured');
+    } finally {
+      await plain.close();
+    }
+  });
+
   it('gmail-poll cron: 401 without auth, 400 when gmail not configured', async () => {
     expect((await fetch(`${h.base}/api/cron/gmail-poll`)).status).toBe(401);
     const plain = await start({ GMAIL_USER: '', GMAIL_APP_PASSWORD: '' });

@@ -122,6 +122,7 @@ export const api = {
   adminLogin: (token: string) => request<{ ok: boolean }>('/api/admin/login', json({ token })),
   adminStats: () => request<{ stats: AdminStats; providers: Record<string, boolean>; inboundConfigured: boolean; store: string }>('/api/admin/stats'),
   adminCleanup: () => request<{ ok: boolean; expiredInboxesDeleted: number }>('/api/admin/cleanup', json({})),
+  adminGmailPoll: () => request<{ ok: boolean; fetched: number; accepted: number; duplicates: number; dropped: number; ignored: number; lastUid: number }>('/api/admin/gmail-poll', json({})),
 };
 
 export async function downloadAttachment(url: string, token: string, filename: string): Promise<void> {

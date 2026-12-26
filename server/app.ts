@@ -498,6 +498,23 @@ export function createApp({ config: cfg, store, hub }: AppDeps): express.Express
     } catch (e) { return next(e); }
   });
 
+  // Manual Gmail poll from the admin UI (same poller as /api/cron/gmail-poll,
+  // but authenticated with the admin session instead of the cron bearer).
+  app.post('/api/admin/gmail-poll', requireAdmin, async (_req, res, next) => {
+    try {
+      if (!cfg.providers.gmail) {
+        return err(res, 400, 'gmail_not_configured', 'Gmail plus-addressing is not configured. Set GMAIL_USER and GMAIL_APP_PASSWORD.');
+      }
+      const result = await pollGmail(cfg, store, hub);
+      await store.recordSystemEvent('gmail_poll', `manual fetched=${result.fetched} accepted=${result.accepted} duplicates=${result.duplicates} dropped=${result.dropped} ignored=${result.ignored}`);
+      return res.json({ ok: true, ...result });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : 'unknown error';
+      await store.recordSystemEvent('gmail_poll_failed', msg.slice(0, 300)).catch(() => undefined);
+      return err(res, 502, 'gmail_poll_failed', `Gmail check failed: ${msg.slice(0, 200)}`);
+    }
+  });
+
   // Vercel Cron (GET only, with CRON_SECRET bearer) and external schedulers
   // (POST) both hit this. Auth-gated either way.
   app.all('/api/cron/cleanup', async (req, res, next) => {
