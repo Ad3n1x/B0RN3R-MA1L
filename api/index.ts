@@ -2,12 +2,11 @@
  * Vercel serverless entry point. The same Express app used by the long-lived
  * Node server (server/index.ts) is exposed as a serverless handler.
  *
- * TEMPORARY DIAGNOSTIC BUILD: all imports of server modules are lazy
- * (dynamic, inside the handler) so that any load/setup failure in the
- * Vercel runtime is caught and rendered as a readable HTML page instead of
- * an opaque platform 500. Append `?probe=html` to any /api URL to get an
- * HTML diagnostics page (setup steps, store kind, init result, env hosts).
- * Replace pages with JSON 500s once the production failure is identified.
+ * All imports of server modules are lazy (dynamic, inside the handler) so
+ * that any load/setup failure in the Vercel runtime is caught and logged
+ * with a proper JSON 500 instead of an opaque platform error. Append
+ * `?probe=html` to any /api URL for an operator diagnostics page (setup
+ * steps, store kind, init result, env var hosts — no secrets).
  *
  * Notes for serverless deployments:
  * - PostgreSQL (Supabase) is required — the in-memory store would not persist
@@ -142,11 +141,14 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
   } catch (e) {
     console.error('[tempmail] unhandled serverless error', e);
     if (!res.headersSent) {
-      const detail = e instanceof Error ? `${e.name}: ${e.message}\n${e.stack ?? ''}` : String(e);
-      // HTTP 200 on purpose (temporary diagnostic): makes the page readable
-      // in browsers/tooling that refuse to render error-status bodies.
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
-      res.end(errorPage('TempMail API failed to start', detail));
+      if (wantsProbe) {
+        const detail = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+        res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+        res.end(errorPage('TempMail API failed to start', detail));
+      } else {
+        res.writeHead(500, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: { code: 'server_error', message: 'Internal server error.' } }));
+      }
     } else if (!res.writableEnded) {
       res.end();
     }
