@@ -71,7 +71,16 @@ export async function ingestParsed(
   const now = new Date();
   let targetInbox: Awaited<ReturnType<Store['getInboxByAddress']>> = null;
   for (const r of recipients) {
-    const candidate = await store.getInboxByAddress(r);
+    let candidate = await store.getInboxByAddress(r);
+    if (!candidate) {
+      // Gmail ignores dots in the local part (and some senders/MTAs strip
+      // them), so also try the dot-stripped variant before giving up.
+      const at = r.lastIndexOf('@');
+      if (at > 0) {
+        const variant = `${r.slice(0, at).replace(/\./g, '')}${r.slice(at)}`;
+        if (variant !== r) candidate = await store.getInboxByAddress(variant);
+      }
+    }
     if (candidate) { targetInbox = candidate; break; }
   }
   if (!targetInbox) {

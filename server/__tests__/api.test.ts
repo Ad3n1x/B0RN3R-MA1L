@@ -5,7 +5,8 @@ import { createApp } from '../app.js';
 import { evaluateAttachment } from '../attachments.js';
 import { loadConfig } from '../config.js';
 import { SseHub } from '../hub.js';
-import { runCleanup } from '../ingest.js';
+import { ingestParsed, runCleanup } from '../ingest.js';
+import { isTempMailRecipient, pollGmailOnce } from '../providers/gmail.js';
 import { sanitizeEmailHtml } from '../sanitize.js';
 import { MemoryStore } from '../store.js';
 
@@ -449,5 +450,99 @@ describe('admin protection', () => {
     const ok = await fetch(`${h.base}/api/cron/cleanup`, { headers: { authorization: 'Bearer admin-token-123' } });
     expect(ok.status).toBe(200);
     expect((await ok.json()).ok).toBe(true);
+  });
+});
+
+describe('gmail plus-addressing (no domain)', () => {
+  let h: Harness;
+  beforeAll(async () => {
+    h = await start({ GMAIL_USER: 'operator@gmail.com', GMAIL_APP_PASSWORD: 'app-pass' });
+  });
+  afterAll(async () => { await h.close(); });
+
+  function rawMail(to: string, subject: string, messageId: string): Buffer {
+    return Buffer.from([
+      'From: Sender <sender@service.example>',
+      `To: ${to}`,
+      `Subject: ${subject}`,
+      `Message-ID: <${messageId}>`,
+      'MIME-Version: 1.0',
+      'Content-Type: text/plain; charset=utf-8',
+      '',
+      'Your verification code is 123456.',
+    ].join('\r\n'));
+  }
+
+  it('isTempMailRecipient matches only our +tm pattern', () => {
+    expect(isTempMailRecipient('operator+tmabc123@gmail.com', 'operator')).toBe(true);
+    expect(isTempMailRecipient('op.erator+tmabc123@gmail.com', 'operator')).toBe(true);
+    expect(isTempMailRecipient('OPERATOR+TMABC@GMAIL.COM', 'operator')).toBe(true);
+    expect(isTempMailRecipient('operator@gmail.com', 'operator')).toBe(false);
+    expect(isTempMailRecipient('operator+other@gmail.com', 'operator')).toBe(false);
+    expect(isTempMailRecipient('someone+tmabc123@gmail.com', 'operator')).toBe(false);
+    expect(isTempMailRecipient('operator+tmabc123@example.com', 'operator')).toBe(false);
+  });
+
+  it('config advertises gmail.com with the gmail provider configured', async () => {
+    const cfg = await (await fetch(`${h.base}/api/config`)).json();
+    expect(cfg.domains).toEqual([{ domain: 'gmail.com', placeholder: false }]);
+    expect(cfg.inboundConfigured).toBe(true);
+    expect(cfg.providersConfigured).toContain('gmail');
+  });
+
+  it('generates plus-addresses; poller ingests matching mail, ignores personal mail, dedups', async () => {
+    const { res, json } = await createInbox(h);
+    expect(res.status).toBe(201);
+    const address: string = json.inbox.address;
+    expect(address).toMatch(/^operator\+tm[0-9a-z]+@gmail\.com$/);
+
+    const ingestOne = (p: Parameters<typeof ingestParsed>[0]) => ingestParsed(p, h.store, h.cfg);
+    const mailRaw = rawMail(address, 'Your code is 123456', 'msg-1@test');
+    const personalRaw = rawMail('operator@gmail.com', 'Lunch?', 'msg-2@test');
+
+    const r1 = await pollGmailOnce({
+      fetchRaw: async () => [
+        { uid: 501, source: mailRaw },
+        { uid: 502, source: personalRaw },
+      ],
+      ingestOne, gmailLocalPart: 'operator', lastUid: 500,
+    });
+    expect(r1).toMatchObject({ fetched: 2, accepted: 1, ignored: 1, lastUid: 502 });
+
+    const list = await (await fetch(`${h.base}/api/inboxes/${json.inbox.id}/messages`, {
+      headers: authHeaders(json.accessToken),
+    })).json();
+    expect(list.messages).toHaveLength(1);
+    expect(list.messages[0].subject).toBe('Your code is 123456');
+
+    // Re-polling the same message must not double-deliver.
+    const r2 = await pollGmailOnce({
+      fetchRaw: async () => [{ uid: 501, source: mailRaw }],
+      ingestOne, gmailLocalPart: 'operator', lastUid: 500,
+    });
+    expect(r2.accepted).toBe(0);
+    expect(r2.duplicates).toBe(1);
+
+    // Gmail ignores dots in the local part: op.erator+tm… still matches.
+    const dotted = address.replace('operator', 'op.erator');
+    const r3 = await pollGmailOnce({
+      fetchRaw: async () => [{ uid: 503, source: rawMail(dotted, 'Second code', 'msg-3@test') }],
+      ingestOne, gmailLocalPart: 'operator', lastUid: 502,
+    });
+    expect(r3.accepted).toBe(1);
+  });
+
+  it('gmail-poll cron: 401 without auth, 400 when gmail not configured', async () => {
+    expect((await fetch(`${h.base}/api/cron/gmail-poll`)).status).toBe(401);
+    const plain = await start({ GMAIL_USER: '', GMAIL_APP_PASSWORD: '' });
+    try {
+      const res = await fetch(`${plain.base}/api/cron/gmail-poll`, {
+        headers: { authorization: 'Bearer admin-token-123' },
+      });
+      expect(res.status).toBe(400);
+      expect((await res.json()).error.code).toBe('gmail_not_configured');
+    } finally {
+      await plain.close();
+    }
   });
 });

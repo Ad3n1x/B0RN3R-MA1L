@@ -7,6 +7,7 @@ import { inboundConfigured, isPlaceholderDomain, type LoadedConfig } from './con
 import { SseHub } from './hub.js';
 import { ingestParsed, runCleanup } from './ingest.js';
 import { mailgunToParsed, parseMultipart, verifyMailgunSignature } from './providers/mailgun.js';
+import { pollGmail } from './providers/gmail.js';
 import { genericPayloadSchema, genericToParsed, verifyGenericSignature } from './providers/generic.js';
 import { postmarkToParsed, verifyPostmarkAuth } from './providers/postmark.js';
 import { clientIp, RateLimiter, rateLimitMiddleware } from './rateLimit.js';
@@ -201,7 +202,11 @@ export function createApp({ config: cfg, store, hub }: AppDeps): express.Express
       const now = new Date();
       const token = randomToken(32);
       for (let attempt = 0; attempt < 12; attempt++) {
-        const localPart = generateLocalPart();
+        // Gmail mode: plus-address on the operator's Gmail (no domain
+        // needed). The +tm<tag> form is what the poller pattern-matches.
+        const localPart = cfg.providers.gmail
+          ? `${cfg.gmailLocalPart}+tm${randomToken(12).replace(/[^a-zA-Z0-9]/g, '').toLowerCase()}`
+          : generateLocalPart();
         const inbox: Inbox = {
           id: newId(), publicId: newPublicId(),
           address: `${localPart}@${domain}`, localPart, domain,
@@ -504,6 +509,25 @@ export function createApp({ config: cfg, store, hub }: AppDeps): express.Express
       }
       const deleted = await runCleanup(store, hub);
       return res.json({ ok: true, expiredInboxesDeleted: deleted });
+    } catch (e) { return next(e); }
+  });
+
+  // Gmail plus-addressing poll. Long-lived hosts poll on a timer
+  // (server/index.ts); on Vercel, point an external cron (e.g. cron-job.org,
+  // every minute) at this endpoint with the CRON_SECRET bearer — Vercel's
+  // own Hobby cron only runs daily. Auth-gated either way.
+  app.all('/api/cron/gmail-poll', async (req, res, next) => {
+    try {
+      const expected = cfg.CRON_SECRET || cfg.ADMIN_TOKEN;
+      const bearer = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : undefined;
+      if (!expected || !bearer || !timingSafeStringEqual(bearer, expected)) {
+        return err(res, 401, 'unauthorized', 'Unauthorized.');
+      }
+      if (!cfg.providers.gmail) {
+        return err(res, 400, 'gmail_not_configured', 'Gmail plus-addressing is not configured. Set GMAIL_USER and GMAIL_APP_PASSWORD.');
+      }
+      const result = await pollGmail(cfg, store, hub);
+      return res.json({ ok: true, ...result });
     } catch (e) { return next(e); }
   });
 

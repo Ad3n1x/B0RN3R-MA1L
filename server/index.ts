@@ -2,6 +2,7 @@ import { loadConfig, inboundConfigured } from './config.js';
 import { createApp } from './app.js';
 import { SseHub } from './hub.js';
 import { runCleanup } from './ingest.js';
+import { pollGmail } from './providers/gmail.js';
 import { PgStore } from './pgStore.js';
 import { MemoryStore, type Store } from './store.js';
 
@@ -25,6 +26,24 @@ async function main() {
     void runCleanup(store, hub).catch((e) => console.error('[tempmail] cleanup failed', e));
   }, 60_000);
   cleanupTimer.unref?.();
+
+  // Gmail plus-addressing mode polls IMAP on an interval (long-lived hosts).
+  // On serverless hosts the same poller runs via POST/GET /api/cron/gmail-poll.
+  if (cfg.providers.gmail) {
+    const poll = (): void => {
+      void pollGmail(cfg, store, hub)
+        .then((r) => {
+          if (r.fetched > 0) {
+            console.log(`[tempmail] gmail poll: fetched=${r.fetched} accepted=${r.accepted} duplicates=${r.duplicates} dropped=${r.dropped} ignored=${r.ignored}`);
+          }
+        })
+        .catch((e) => console.error('[tempmail] gmail poll failed', e instanceof Error ? e.message : e));
+    };
+    const gmailTimer = setInterval(poll, 45_000);
+    gmailTimer.unref?.();
+    setTimeout(poll, 5_000).unref?.();
+    console.log('[tempmail] gmail plus-addressing poller enabled (45s interval)');
+  }
 
   const server = app.listen(cfg.PORT, '0.0.0.0', () => {
     console.log(`[tempmail] ${cfg.APP_NAME} listening on 0.0.0.0:${cfg.PORT} (env=${cfg.NODE_ENV})`);

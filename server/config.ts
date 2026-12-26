@@ -40,6 +40,10 @@ const envSchema = z.object({
   POSTMARK_INBOUND_PASSWORD: z.string().optional(),
   POSTMARK_WEBHOOK_SECRET: z.string().optional(),
   CLOUDFLARE_WEBHOOK_SECRET: z.string().optional(),
+  // Gmail plus-addressing (no custom domain): mail to <user>+tm<tag>@gmail.com
+  // is delivered into GMAIL_USER's inbox and polled via IMAP.
+  GMAIL_USER: z.string().optional(),
+  GMAIL_APP_PASSWORD: z.string().optional(),
   // Dev-only local webhook + test delivery (never enable in production)
   ALLOW_LOCAL_WEBHOOK: boolFromString,
   LOCAL_WEBHOOK_SECRET: z.string().optional(),
@@ -62,13 +66,19 @@ export type AppConfig = ReturnType<typeof loadConfig>;
 
 export function loadConfig(overrides: Partial<z.infer<typeof envSchema>> = {}) {
   const parsed = envSchema.parse({ ...process.env, ...overrides });
-  const domains = csvList(parsed.EMAIL_DOMAINS, ['tempmail.local']);
+  const gmailUser = (parsed.GMAIL_USER ?? '').trim().toLowerCase();
+  const gmailLocalPart = gmailUser.includes('@') ? gmailUser.split('@')[0]! : '';
+  const gmailConfigured = Boolean(gmailUser && parsed.GMAIL_APP_PASSWORD && gmailLocalPart);
+  // Gmail mode takes precedence: generated addresses are plus-addresses on
+  // gmail.com and EMAIL_DOMAINS is ignored until Gmail vars are removed.
+  const domains = gmailConfigured ? ['gmail.com'] : csvList(parsed.EMAIL_DOMAINS, ['tempmail.local']);
   const allowedTtls = csvList(parsed.ALLOWED_TTL_MINUTES, ['10', '30', '60', '180', '720', '1440'])
     .map((s) => Number.parseInt(s, 10))
     .filter((n) => Number.isFinite(n) && n > 0);
   return {
     ...parsed,
     domains,
+    gmailLocalPart,
     allowedTtlMinutes: allowedTtls.length ? allowedTtls : [parsed.DEFAULT_TTL_MINUTES],
     isProduction: parsed.NODE_ENV === 'production',
     corsOrigins: csvList(parsed.CORS_ORIGINS, []),
@@ -76,6 +86,7 @@ export function loadConfig(overrides: Partial<z.infer<typeof envSchema>> = {}) {
       mailgun: Boolean(parsed.MAILGUN_SIGNING_KEY),
       postmark: Boolean(parsed.POSTMARK_INBOUND_PASSWORD || parsed.POSTMARK_WEBHOOK_SECRET),
       cloudflare: Boolean(parsed.CLOUDFLARE_WEBHOOK_SECRET),
+      gmail: gmailConfigured,
       local: Boolean(parsed.ALLOW_LOCAL_WEBHOOK && parsed.LOCAL_WEBHOOK_SECRET),
     },
   };
@@ -85,7 +96,7 @@ export type LoadedConfig = ReturnType<typeof loadConfig>;
 
 /** True when at least one real (non-local) inbound provider is configured. */
 export function inboundConfigured(cfg: LoadedConfig): boolean {
-  return cfg.providers.mailgun || cfg.providers.postmark || cfg.providers.cloudflare;
+  return cfg.providers.mailgun || cfg.providers.postmark || cfg.providers.cloudflare || cfg.providers.gmail;
 }
 
 /** Placeholder domains that cannot receive real mail. */

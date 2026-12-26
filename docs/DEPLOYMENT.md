@@ -51,9 +51,10 @@ Alternatives on the same domain: Mailgun (add domain `mail.vercel-wrapped.com`, 
 
 | Var | Required | Notes |
 |---|---|---|
-| `EMAIL_DOMAINS` | ✅ | Must match domains whose MX you control |
+| `EMAIL_DOMAINS` | ✅ | Must match domains whose MX you control (ignored when Gmail mode is on) |
 | `DATABASE_URL` | ✅ prod | Without it: in-memory store, data lost on restart |
 | `MAILGUN_SIGNING_KEY` / `POSTMARK_*` / `CLOUDFLARE_WEBHOOK_SECRET` | one ✅ | Provider secret(s) |
+| `GMAIL_USER` + `GMAIL_APP_PASSWORD` | alternative ✅ | No-domain mode: plus-addresses on Gmail via IMAP polling (see `docs/PROVIDERS.md` Option E); overrides `EMAIL_DOMAINS` |
 | `ADMIN_TOKEN`, `ADMIN_SESSION_SECRET` | ✅ prod | Admin disabled without `ADMIN_TOKEN` |
 | `IP_HASH_SALT` | ✅ prod | Random string; hashes logged IPs |
 | `CRON_SECRET` | optional | Defaults to `ADMIN_TOKEN` for cron auth |

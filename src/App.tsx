@@ -426,7 +426,7 @@ export default function App() {
             <div className="notice notice-warn" role="status">
               <strong>Inbound mail is not configured on this deployment yet.</strong>{' '}
               Addresses can be generated and the inbox works, but external email will not arrive until the operator
-              connects a receiving provider (Mailgun, Postmark, or Cloudflare Email Routing) and points a domain&apos;s MX records at it.{' '}
+              connects a receiving provider (Mailgun, Postmark, Cloudflare Email Routing, or Gmail plus-addressing — which needs no domain at all) and, for domain providers, points the domain&apos;s MX records at it.{' '}
               <a href="#/guide">See the operator guide</a>.
               {config.devTestDelivery && ' A clearly-labelled dev test-delivery button is available below for verifying the inbox.'}
             </div>
@@ -880,8 +880,7 @@ function GuideView({ config }: { config: PublicConfig }) {
       <h1>Connecting real inbound email</h1>
       <p className="hero-sub">
         TempMail generates addresses on your domains, but mail can only arrive once a receiving provider is
-        connected and that domain&apos;s MX records point at it. Pick <strong>one</strong> provider below, verify a domain
-        you own, then set the matching secrets on the server. Full step-by-step DNS values live in <code>docs/PROVIDERS.md</code> in the repository.
+        connected and that domain&apos;s MX records point at it. Pick <strong>one</strong> provider below — Gmail plus-addressing needs no domain at all; the others need a domain you own, verified with MX records — then set the matching secrets on the server. Full step-by-step DNS values live in <code>docs/PROVIDERS.md</code> in the repository.
       </p>
       <p className={`notice ${config.inboundConfigured ? 'notice-info' : 'notice-warn'}`} role="status">
         This deployment: <strong>{config.inboundConfigured ? `receiving via ${config.providersConfigured.join(', ') || 'configured provider'}` : 'no inbound provider configured yet'}</strong>
@@ -928,12 +927,22 @@ function GuideView({ config }: { config: PublicConfig }) {
           </ol>
           <p className="muted">SES receiving is powerful but the most moving parts (S3 + Lambda + SNS). The generic signed endpoint keeps TempMail unchanged.</p>
         </article>
+        <article className="panel pad-panel">
+          <h2>Gmail plus-addressing <span className="tag">no domain needed</span></h2>
+          <ol>
+            <li>Use a Gmail account as the receiving mailbox (your own, or a dedicated one). Enable IMAP in Gmail settings and create an <em>App Password</em> (your Google account needs 2-Step Verification).</li>
+            <li>Set <code>GMAIL_USER</code> + <code>GMAIL_APP_PASSWORD</code> on the server. Generated addresses look like <code>you+tm7f3k9x@gmail.com</code> — Gmail delivers mail sent to them into that inbox.</li>
+            <li>On Render/Docker the server polls IMAP every 45s automatically. On Vercel, point a free external cron (e.g. cron-job.org, every minute) at <code>GET /api/cron/gmail-poll</code> with the <code>CRON_SECRET</code> bearer.</li>
+          </ol>
+          <p className="muted">Tradeoffs: mail lands in that Gmail inbox first (a filter can auto-label it), delivery waits for the next poll, and one mailbox serves the whole deployment. Only mail to <code>+tm…</code> addresses is ingested — your real mail is ignored.</p>
+        </article>
       </div>
 
       <section className="panel pad-panel">
         <h2>Required server configuration</h2>
         <ul className="env-list">
           <li><code>EMAIL_DOMAINS</code> — comma-separated domains matching your verified MX setup, e.g. <code>mail.your-domain.com</code></li>
+          <li><code>GMAIL_USER</code> + <code>GMAIL_APP_PASSWORD</code> — Gmail plus-addressing mode (addresses become <code>you+tm…@gmail.com</code>; overrides <code>EMAIL_DOMAINS</code>)</li>
           <li><code>DATABASE_URL</code> — Postgres connection string (Supabase pooler URL recommended)</li>
           <li><code>ADMIN_TOKEN</code> — long random secret for <code>#/admin</code> (unset = admin disabled)</li>
           <li><code>ADMIN_SESSION_SECRET</code> — random secret used to sign admin sessions &amp; inline-image URLs</li>
