@@ -162,6 +162,31 @@ export function createApp({ config: cfg, store, hub }: AppDeps): express.Express
     }
   };
 
+  // Poll-on-read: serverless has no long-lived timer to poll Gmail
+  // IMAP, and external schedules can lag. So when an inbox is read,
+  // first (throttled to once per 20s per instance, single-flight
+  // inside pollGmail, time-boxed to 4s) check Gmail for new mail.
+  // The SPA refreshes every ~20s, so mail appears promptly while
+  // viewing; scheduled pings remain a background backstop.
+  let lastReadPollAt = 0;
+  const pollGmailOnRead = async (): Promise<void> => {
+    if (!cfg.providers.gmail || !cfg.GMAIL_POLL_ON_READ) return;
+    const now = Date.now();
+    if (now - lastReadPollAt < 20_000) return;
+    lastReadPollAt = now;
+    try {
+      const r = await Promise.race([
+        pollGmail(cfg, store, hub),
+        new Promise<null>((resolve) => { setTimeout(() => resolve(null), 4_000); }),
+      ]);
+      if (r && r.fetched > 0) {
+        await store.recordSystemEvent('gmail_poll', `read fetched=${r.fetched} accepted=${r.accepted} duplicates=${r.duplicates} dropped=${r.dropped} ignored=${r.ignored} gmailDeleted=${r.gmailDeleted}`);
+      }
+    } catch {
+      // best-effort: reads must not fail because Gmail did
+    }
+  };
+
   const ttlSchema = z.number().int().positive().optional();
   function validateTtl(ttl: number | undefined): number | null {
     const minutes = ttl ?? cfg.DEFAULT_TTL_MINUTES;
@@ -240,6 +265,7 @@ export function createApp({ config: cfg, store, hub }: AppDeps): express.Express
 
   app.get('/api/inboxes/:inboxId', requireInbox, async (req, res, next) => {
     try {
+      await pollGmailOnRead();
       await purgeOldMail();
       const counts = await store.countMessages(req.inbox!.id);
       return res.json({ inbox: publicInbox(req.inbox!), ...counts });
@@ -272,6 +298,7 @@ export function createApp({ config: cfg, store, hub }: AppDeps): express.Express
   // ---- messages ---------------------------------------------------------
   app.get('/api/inboxes/:inboxId/messages', requireInbox, async (req, res, next) => {
     try {
+      await pollGmailOnRead();
       await purgeOldMail();
       const limit = Math.min(Math.max(Number.parseInt(String(req.query.limit ?? '30'), 10) || 30, 1), 100);
       const beforeRaw = typeof req.query.before === 'string' ? new Date(req.query.before) : undefined;

@@ -456,7 +456,7 @@ describe('admin protection', () => {
 describe('gmail plus-addressing (no domain)', () => {
   let h: Harness;
   beforeAll(async () => {
-    h = await start({ GMAIL_USER: 'operator@gmail.com', GMAIL_APP_PASSWORD: 'app-pass' });
+    h = await start({ GMAIL_USER: 'operator@gmail.com', GMAIL_APP_PASSWORD: 'app-pass', GMAIL_POLL_ON_READ: 'false' });
   });
   afterAll(async () => { await h.close(); });
 
