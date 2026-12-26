@@ -30,6 +30,18 @@ Persistent disk is **not** required: attachments live in Postgres, inboxes are e
 5. Point your provider webhook at `https://<your-vercel-domain>/api/webhooks/<provider>`.
 6. Caveats: SSE streaming isn't available in serverless functions — the UI automatically uses 20s polling, so mail still appears promptly. Vercel Hobby cron frequency is limited (daily); expiry is also enforced lazily on every inbox access, so stale data never remains readable. For stricter cleanup cadence use Option A or an external scheduler hitting `POST /api/cron/cleanup` with `Authorization: Bearer $CRON_SECRET`.
 
+## No extra domain? Use `vercel-wrapped.com` (already in your Vercel account)
+
+Your Vercel account already has **vercel-wrapped.com** and **vercel-wrapped.app** verified, but their nameservers still point at the TLD defaults — no DNS zone exists yet, so nothing can receive mail there. The deployment's `EMAIL_DOMAINS` is already set to `vercel-wrapped.com`. To make it receive mail (recommended path — Cloudflare Email Routing is free and needs no second provider account):
+
+1. **Put DNS on Cloudflare (free):** create a Cloudflare account → *Websites → Add a domain* → `vercel-wrapped.com` (Free plan) → Cloudflare shows you two nameservers → at the registrar where you bought vercel-wrapped.com, replace the nameservers with those two → wait for the zone to become *Active* (minutes to a few hours).
+2. **Deploy the bundled Worker:** in `cloudflare-worker/`: `npm install`, copy `wrangler.toml.example` to `wrangler.toml` and set `API_BASE_URL = "https://tempmail-ad3n1x.vercel.app"`, run `npx wrangler login`, `openssl rand -hex 32` and `npx wrangler secret put WEBHOOK_SECRET` (paste the generated value, save a copy), then `npm run deploy`.
+3. **Route mail:** Cloudflare dashboard for vercel-wrapped.com → *Email → Email Routing* → enable (Cloudflare adds the MX records) → *Routing rules → Catch-all* → **Send to Worker** → `tempmail-inbound`.
+4. **Tell TempMail the secret:** Vercel project `tempmail` → Settings → Environment Variables → add `CLOUDFLARE_WEBHOOK_SECRET` = the same value from step 2 → redeploy. (`EMAIL_DOMAINS=vercel-wrapped.com` is already set.)
+5. **Verify:** generate an address on the site, send it a real email from Gmail/another account — it should appear in the inbox, and Admin should show a `cloudflare / accepted` webhook event.
+
+Alternatives on the same domain: Mailgun (add domain `mail.vercel-wrapped.com`, MX `mxa/mxb.mailgun.org`, route `*` → `POST /api/webhooks/mailgun`, set `MAILGUN_SIGNING_KEY`) or Postmark (inbound domain + MX `mail.postmarkapp.com`, set `POSTMARK_INBOUND_*`). Full record tables: `docs/PROVIDERS.md`. Note that MX records on the apex don't conflict with a website on the same domain; using `.com` for mail while `.app` serves the wrapped site is a clean split.
+
 ## Environment checklist
 
 | Var | Required | Notes |
