@@ -52,14 +52,22 @@ export function createApp({ config: cfg, store, hub }: AppDeps): express.Express
   if (process.env.TRUST_PROXY === 'true') app.set('trust proxy', 1);
 
   // ---- security headers -------------------------------------------------
-  app.use((_req, res, next) => {
+  app.use((req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('Referrer-Policy', 'no-referrer');
-    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+    res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), payment=()');
+    if (cfg.isProduction) {
+      res.setHeader('Strict-Transport-Security', 'max-age=63072000; includeSubDomains');
+    }
+    if (req.path.startsWith('/api/')) {
+      // Authenticated API responses must never sit in a shared cache.
+      // (The SSE route overrides this with its own Cache-Control.)
+      res.setHeader('Cache-Control', 'no-store');
+    }
     res.setHeader(
       'Content-Security-Policy',
-      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
+      "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; media-src 'self' data: blob:; connect-src 'self'; worker-src 'self'; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'",
     );
     next();
   });
@@ -513,7 +521,7 @@ export function createApp({ config: cfg, store, hub }: AppDeps): express.Express
   });
 
   app.post('/api/admin/logout', (_req, res) => {
-    res.setHeader('Set-Cookie', 'tm_admin=; HttpOnly; Path=/api/admin; Max-Age=0; SameSite=Strict');
+    res.setHeader('Set-Cookie', `tm_admin=; HttpOnly; Path=/api/admin; Max-Age=0; SameSite=Strict${cfg.isProduction ? '; Secure' : ''}`);
     return res.json({ ok: true });
   });
 
