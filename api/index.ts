@@ -29,6 +29,8 @@ interface SetupResult {
   dbHost: string;
   domains: string[];
   initState: string;
+  gmailConfigured: boolean;
+  gmailLocalPart: string;
 }
 
 declare global {
@@ -87,6 +89,8 @@ async function setup(): Promise<SetupResult> {
     dbHost: dbHostOf(),
     domains: cfg.domains,
     initState,
+    gmailConfigured: cfg.providers.gmail,
+    gmailLocalPart: cfg.gmailLocalPart,
   };
 }
 
@@ -120,7 +124,7 @@ export default async function handler(req: IncomingMessage, res: ServerResponse)
       res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
       res.end(errorPage(
         'TempMail diagnostics',
-        `Setup OK\nstore=${result.storeKind}\ninit=${result.initState}\ndomains=${result.domains.join(', ')}\ndbHost=${result.dbHost}`,
+        `Setup OK\nstore=${result.storeKind}\ninit=${result.initState}\ndomains=${result.domains.join(', ')}\ndbHost=${result.dbHost}\ngmailConfigured=${result.gmailConfigured} gmailLocalPart=${result.gmailLocalPart || '(none)'}`,
       ));
       return;
     }

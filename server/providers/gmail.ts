@@ -199,7 +199,9 @@ export function pollGmail(cfg: LoadedConfig, store: Store, hub?: SseHub): Promis
   if (inFlight) return inFlight;
   inFlight = (async (): Promise<GmailPollResult> => {
     const user = cfg.GMAIL_USER!;
-    const password = cfg.GMAIL_APP_PASSWORD!;
+    // App passwords are displayed in space-separated groups; strip
+    // whitespace so copy/paste variants still authenticate.
+    const password = cfg.GMAIL_APP_PASSWORD!.replace(/\s+/g, '');
     const { mails, uidNext } = await fetchGmailRaw(user, password, lastUid);
     const result = await pollGmailOnce({
       fetchRaw: async () => mails,
