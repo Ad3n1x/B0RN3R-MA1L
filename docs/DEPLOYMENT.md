@@ -8,9 +8,14 @@ Both need: (1) a PostgreSQL database, (2) a domain you own with MX records point
 
 1. Create a Supabase project (region near your users).
 2. Either paste `db/migrations/001_init.sql` into **SQL Editor → Run**, or just boot the app once with `DATABASE_URL` set — schema creation is idempotent — or run `npm run db:migrate`.
-3. Get the **pooler** connection string: Project Settings → Database → *Session pooler* URI, e.g.
-   `postgresql://postgres.<project-ref>:<db-password>@aws-0-<region>.pooler.supabase.com:6543/postgres`
-   (transaction pooler on 6543 also works with `pg`).
+3. Get the **Session pooler** connection string (port 5432) from the dashboard's
+   Connect dialog, e.g.
+   `postgresql://postgres.<project-ref>:<db-password>@<pooler-host>:5432/postgres`.
+   Copy the host **exactly** as shown — projects are assigned to either an
+   `aws-0-<region>` or an `aws-1-<region>` pooler cluster. Using the wrong one
+   fails at connect time with `(ENOTFOUND) tenant/user postgres.<ref> not found`
+   even though the password is correct. (The transaction pooler on 6543 also
+   works, but the session pooler is safest for this app's explicit transactions.)
 
 ## Option A — Render (Docker, recommended)
 
