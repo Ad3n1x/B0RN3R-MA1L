@@ -26,8 +26,9 @@ Persistent disk is **not** required: attachments live in Postgres, inboxes are e
 1. Create the Supabase database above.
 2. Import the repo as a Vercel project. `vercel.json` sets framework/build/output, SPA rewrites (excluding `/api`), the `api/index.ts` function, and a daily cron to `/api/cron/cleanup`.
 3. Set the same env vars as Option A in Vercel (Production + Preview). `VITE_API_URL` is **not** needed for same-origin deploys (leave unset) — set it only if the frontend and API are deployed separately.
-4. Point your provider webhook at `https://<your-vercel-domain>/api/webhooks/<provider>`.
-5. Caveats: SSE streaming isn't available in serverless functions — the UI automatically uses 20s polling, so mail still appears promptly. Vercel Hobby cron frequency is limited (daily); expiry is also enforced lazily on every inbox access, so stale data never remains readable. For stricter cleanup cadence use Option A or an external scheduler hitting `POST /api/cron/cleanup` with `Authorization: Bearer $CRON_SECRET`.
+4. **Disable Deployment Protection** (Project → Settings → Deployment Protection → *None*). TempMail is a public service: with Vercel's default SSO protection on, visitors get a login wall and — critically — provider webhooks cannot reach `/api/webhooks/*` at all.
+5. Point your provider webhook at `https://<your-vercel-domain>/api/webhooks/<provider>`.
+6. Caveats: SSE streaming isn't available in serverless functions — the UI automatically uses 20s polling, so mail still appears promptly. Vercel Hobby cron frequency is limited (daily); expiry is also enforced lazily on every inbox access, so stale data never remains readable. For stricter cleanup cadence use Option A or an external scheduler hitting `POST /api/cron/cleanup` with `Authorization: Bearer $CRON_SECRET`.
 
 ## Environment checklist
 
