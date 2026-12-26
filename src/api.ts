@@ -82,7 +82,7 @@ async function request<T>(path: string, init: RequestInit = {}, token?: string):
   try {
     res = await fetch(`${API_BASE}${path}`, { ...init, headers, credentials: 'include' });
   } catch {
-    throw new ApiError(0, 'network_error', 'Could not reach the TempMail server. Check your connection and try again.');
+    throw new ApiError(0, 'network_error', 'Could not reach the B0RN3R MA1L server. Check your connection and try again.');
   }
   if (res.status === 204) return undefined as T;
   const data = (await res.json().catch(() => ({}))) as any;

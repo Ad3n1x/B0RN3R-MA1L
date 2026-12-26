@@ -12,18 +12,18 @@ async function main() {
   if (cfg.DATABASE_URL && cfg.ATTACHMENT_STORE !== 'memory') {
     store = new PgStore(cfg.DATABASE_URL);
     await store.init();
-    console.log('[tempmail] using Postgres store');
+    console.log('[b0rn3r-ma1l] using Postgres store');
   } else {
     store = new MemoryStore();
     await store.init();
-    console.warn('[tempmail] DATABASE_URL not set — using in-memory store (data lost on restart; dev/test only)');
+    console.warn('[b0rn3r-ma1l] DATABASE_URL not set — using in-memory store (data lost on restart; dev/test only)');
   }
 
   const hub = new SseHub();
   const app = createApp({ config: cfg, store, hub });
 
   const cleanupTimer = setInterval(() => {
-    void runCleanup(store, hub, cfg.messageRetentionMs).catch((e) => console.error('[tempmail] cleanup failed', e));
+    void runCleanup(store, hub, cfg.messageRetentionMs).catch((e) => console.error('[b0rn3r-ma1l] cleanup failed', e));
   }, 60_000);
   cleanupTimer.unref?.();
 
@@ -34,27 +34,27 @@ async function main() {
       void pollGmail(cfg, store, hub)
         .then((r) => {
           if (r.fetched > 0) {
-            console.log(`[tempmail] gmail poll: fetched=${r.fetched} accepted=${r.accepted} duplicates=${r.duplicates} dropped=${r.dropped} ignored=${r.ignored}`);
+            console.log(`[b0rn3r-ma1l] gmail poll: fetched=${r.fetched} accepted=${r.accepted} duplicates=${r.duplicates} dropped=${r.dropped} ignored=${r.ignored}`);
           }
         })
-        .catch((e) => console.error('[tempmail] gmail poll failed', e instanceof Error ? e.message : e));
+        .catch((e) => console.error('[b0rn3r-ma1l] gmail poll failed', e instanceof Error ? e.message : e));
     };
     const gmailTimer = setInterval(poll, 45_000);
     gmailTimer.unref?.();
     setTimeout(poll, 5_000).unref?.();
-    console.log('[tempmail] gmail plus-addressing poller enabled (45s interval)');
+    console.log('[b0rn3r-ma1l] gmail plus-addressing poller enabled (45s interval)');
   }
 
   const server = app.listen(cfg.PORT, '0.0.0.0', () => {
-    console.log(`[tempmail] ${cfg.APP_NAME} listening on 0.0.0.0:${cfg.PORT} (env=${cfg.NODE_ENV})`);
-    console.log(`[tempmail] domains=${cfg.domains.join(',')} inboundConfigured=${inboundConfigured(cfg)} providers=${JSON.stringify(cfg.providers)}`);
+    console.log(`[b0rn3r-ma1l] ${cfg.APP_NAME} listening on 0.0.0.0:${cfg.PORT} (env=${cfg.NODE_ENV})`);
+    console.log(`[b0rn3r-ma1l] domains=${cfg.domains.join(',')} inboundConfigured=${inboundConfigured(cfg)} providers=${JSON.stringify(cfg.providers)}`);
     if (!inboundConfigured(cfg)) {
-      console.warn('[tempmail] WARNING: no real inbound provider configured — generated addresses cannot receive external mail yet. See docs/PROVIDERS.md');
+      console.warn('[b0rn3r-ma1l] WARNING: no real inbound provider configured — generated addresses cannot receive external mail yet. See docs/PROVIDERS.md');
     }
   });
 
   const shutdown = async (signal: string) => {
-    console.log(`[tempmail] ${signal} received, shutting down…`);
+    console.log(`[b0rn3r-ma1l] ${signal} received, shutting down…`);
     clearInterval(cleanupTimer);
     server.close(async () => {
       await store.close().catch(() => {});
@@ -67,6 +67,6 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error('[tempmail] fatal startup error', e);
+  console.error('[b0rn3r-ma1l] fatal startup error', e);
   process.exit(1);
 });

@@ -1,8 +1,8 @@
-# TempMail
+# B0RN3R MA1L
 
 Instant disposable email addresses with **real inbound delivery**. Generate an address, use it anywhere, read incoming mail in a live inbox — no account, no password. When the countdown ends, the inbox and everything in it are permanently deleted.
 
-> This repository previously hosted *Statecraft*, a 3D traffic-light simulator demo (still in git history). It now hosts TempMail.
+> This repository previously hosted *Statecraft*, a 3D traffic-light simulator demo (still in git history). It now hosts B0RN3R MA1L.
 
 ## What works
 
@@ -17,7 +17,7 @@ Instant disposable email addresses with **real inbound delivery**. Generate an a
 
 ## Honest status
 
-TempMail can receive real external mail **only after an operator connects an inbound provider and points a domain's MX records at it** — that requires a domain and provider account only you control, so it can't be faked in code. Until then the app tells you so (banner + health endpoint + admin status). For local verification there are two clearly-labelled dev tools, both off by default and disabled in production: a signed local webhook (`ALLOW_LOCAL_WEBHOOK`) and a "deliver dev test email" button (`ALLOW_DEV_TEST_DELIVERY`).
+B0RN3R MA1L can receive real external mail **only after an operator connects an inbound provider and points a domain's MX records at it** — that requires a domain and provider account only you control, so it can't be faked in code. Until then the app tells you so (banner + health endpoint + admin status). For local verification there are two clearly-labelled dev tools, both off by default and disabled in production: a signed local webhook (`ALLOW_LOCAL_WEBHOOK`) and a "deliver dev test email" button (`ALLOW_DEV_TEST_DELIVERY`).
 
 ## Quick start (local)
 

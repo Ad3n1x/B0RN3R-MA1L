@@ -22,7 +22,7 @@ function clearJson(key: string) {
 }
 
 const FALLBACK_CONFIG: PublicConfig = {
-  appName: 'TempMail',
+  appName: 'B0RN3R MA1L',
   domains: [{ domain: 'tempmail.local', placeholder: true }],
   allowedTtlMinutes: [10, 30, 60, 180, 720, 1440],
   defaultTtlMinutes: 60,
@@ -377,7 +377,7 @@ export default function App() {
   return (
     <div className="shell">
       <header className="topbar">
-        <a className="brand" href="#/" aria-label="TempMail home">
+        <a className="brand" href="#/" aria-label="B0RN3R MA1L home">
           <span className="brand-mark" aria-hidden="true">@</span>
           <span>{config.appName}<small>disposable inbox</small></span>
         </a>
@@ -419,7 +419,7 @@ export default function App() {
 
           {configError && (
             <div className="notice notice-error" role="alert">
-              Could not reach the TempMail server. The inbox below will not work until the API is up — check that the backend is running.
+              Could not reach the B0RN3R MA1L server. The inbox below will not work until the API is up — check that the backend is running.
             </div>
           )}
           {!configError && !config.inboundConfigured && (
@@ -685,7 +685,7 @@ export default function App() {
           </section>
 
           <section id="how" className="how">
-            <h2>How TempMail works</h2>
+            <h2>How B0RN3R MA1L works</h2>
             <div className="how-grid">
               <div><span>1</span><h3>Generate</h3><p>Random, unguessable addresses on verified domains. No account, no password — your access token never leaves this browser except to your own inbox.</p></div>
               <div><span>2</span><h3>Receive</h3><p>Mail arrives through a real inbound provider webhook, is parsed, deduplicated, and pushed to your open inbox in real time over SSE (with polling fallback).</p></div>
@@ -894,7 +894,7 @@ function GuideView({ config }: { config: PublicConfig }) {
       <p className="eyebrow">For operators</p>
       <h1>Connecting real inbound email</h1>
       <p className="hero-sub">
-        TempMail generates addresses on your domains, but mail can only arrive once a receiving provider is
+        B0RN3R MA1L generates addresses on your domains, but mail can only arrive once a receiving provider is
         connected and that domain&apos;s MX records point at it. Pick <strong>one</strong> provider below — Gmail plus-addressing needs no domain at all; the others need a domain you own, verified with MX records — then set the matching secrets on the server. Full step-by-step DNS values live in <code>docs/PROVIDERS.md</code> in the repository.
       </p>
       <p className={`notice ${config.inboundConfigured ? 'notice-info' : 'notice-warn'}`} role="status">
@@ -940,7 +940,7 @@ function GuideView({ config }: { config: PublicConfig }) {
             <li>Store raw mail in S3, trigger a Lambda that parses it (or forwards the raw MIME) to <code>POST /api/webhooks/cloudflare</code> using the same signed-JSON format as the Cloudflare Worker.</li>
             <li>Set <code>CLOUDFLARE_WEBHOOK_SECRET</code> on the server.</li>
           </ol>
-          <p className="muted">SES receiving is powerful but the most moving parts (S3 + Lambda + SNS). The generic signed endpoint keeps TempMail unchanged.</p>
+          <p className="muted">SES receiving is powerful but the most moving parts (S3 + Lambda + SNS). The generic signed endpoint keeps B0RN3R MA1L unchanged.</p>
         </article>
         <article className="panel pad-panel">
           <h2>Gmail plus-addressing <span className="tag">no domain needed</span></h2>
