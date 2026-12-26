@@ -424,9 +424,9 @@ export default function App() {
           )}
           {!configError && !config.inboundConfigured && (
             <div className="notice notice-warn" role="status">
-              <strong>Inbound mail is not configured on this deployment yet.</strong>{' '}
+              <strong>Receiving mail is not switched on for this deployment yet.</strong>{' '}
               Addresses can be generated and the inbox works, but external email will not arrive until the operator
-              connects a receiving provider (Mailgun, Postmark, Cloudflare Email Routing, or Gmail plus-addressing — which needs no domain at all) and, for domain providers, points the domain&apos;s MX records at it.{' '}
+              connects the receiving mailbox (see the operator guide).{' '}
               <a href="#/guide">See the operator guide</a>.
               {config.devTestDelivery && ' A clearly-labelled dev test-delivery button is available below for verifying the inbox.'}
             </div>
@@ -573,7 +573,7 @@ export default function App() {
                   title="Waiting for mail…"
                   text={config.inboundConfigured
                     ? 'Nothing has arrived yet. Send a test email to your address from another account and it will show up here automatically.'
-                    : 'This deployment has no inbound provider connected yet, so external mail cannot arrive. Operators: see the guide. Dev deployments can use the dev test-delivery button.'}
+                    : 'This deployment cannot receive mail yet — receiving is not configured. Operators: see the guide.'}
                 />
               ) : (
                 <ul className="msg-list">
@@ -688,7 +688,7 @@ export default function App() {
             <h2>How B0RN3R MA1L works</h2>
             <div className="how-grid">
               <div><span>1</span><h3>Generate</h3><p>Random, unguessable addresses on verified domains. No account, no password — your access token never leaves this browser except to your own inbox.</p></div>
-              <div><span>2</span><h3>Receive</h3><p>Mail arrives through a real inbound provider webhook, is parsed, deduplicated, and pushed to your open inbox in real time over SSE (with polling fallback).</p></div>
+              <div><span>2</span><h3>Receive</h3><p>Mail sent to the generated address is picked up from the receiving mailbox, parsed, deduplicated, and pushed to your open inbox in real time over SSE (with polling fallback).</p></div>
               <div><span>3</span><h3>Read safely</h3><p>HTML is sanitized on the server, remote tracking images are stripped, scripts can never run, and dangerous attachments are blocked.</p></div>
               <div><span>4</span><h3>Disappear</h3><p>When the countdown ends, the inbox and all messages are deleted automatically — and any mail older than a day is purged even sooner. Don&apos;t use a temporary address for anything you need to keep.</p></div>
             </div>
@@ -704,10 +704,7 @@ export default function App() {
       <footer className="footer">
         <span>{config.appName} — disposable inboxes, deleted on schedule · mail auto-deletes after {config.messageRetentionHours}h.</span>
         <span>
-          {config.inboundConfigured
-            ? `Receiving via: ${config.providersConfigured.join(', ') || 'configured provider'}`
-            : 'Inbound provider: not configured'}
-          {placeholderDomain ? ' · placeholder domain in use' : ''}
+          {config.inboundConfigured ? 'Receiving: on' : 'Receiving: not configured'}
         </span>
       </footer>
 
@@ -834,41 +831,11 @@ function AdminView({ toast }: { toast: (kind: Toast['kind'], text: string) => vo
             <StatCard label="Unread messages" value={stats.unreadMessages} />
             <StatCard label="Attachments" value={stats.totalAttachments} />
             <StatCard label="Attachment storage" value={formatBytes(stats.storageBytes)} />
-            <StatCard label="Failed webhooks (24h)" value={stats.failedWebhooks24h} />
             <StatCard label="Rate-limit events (24h)" value={stats.rateLimitEvents24h} />
           </section>
 
           <section className="panel pad-panel">
-            <h2>Provider &amp; domain status</h2>
-            <ul className="status-list">
-              {Object.entries(meta.providers ?? {}).map(([name, on]) => (
-                <li key={name}><span>{name}</span><strong className={on ? 'ok' : 'off'}>{on ? 'configured' : 'not configured'}</strong></li>
-              ))}
-              {(meta.domains ?? []).map((d: any) => (
-                <li key={d.domain}><span>@{d.domain}</span><strong className={d.placeholder ? 'off' : 'ok'}>{d.placeholder ? 'placeholder — cannot receive mail' : 'real domain'}</strong></li>
-              ))}
-            </ul>
-            <h3>Webhook outcomes (24h)</h3>
-            {Object.keys(stats.webhooks24h).length === 0 ? (
-              <p className="muted">No webhook deliveries recorded yet.</p>
-            ) : (
-              <ul className="status-list">
-                {Object.entries(stats.webhooks24h).map(([k, v]) => <li key={k}><span>{k}</span><strong>{v}</strong></li>)}
-              </ul>
-            )}
-          </section>
-
-          <section className="panel pad-panel">
-            <h2>Recent webhook events</h2>
-            {stats.recentWebhookEvents.length === 0 ? <p className="muted">None yet.</p> : (
-              <div className="table-wrap"><table>
-                <thead><tr><th>When</th><th>Provider</th><th>Status</th><th>Detail</th></tr></thead>
-                <tbody>{stats.recentWebhookEvents.map((e) => (
-                  <tr key={e.id}><td>{formatWhen(e.createdAt)}</td><td>{e.provider}</td><td><code>{e.status}</code></td><td>{e.detail ?? ''}</td></tr>
-                ))}</tbody>
-              </table></div>
-            )}
-            <h3>Recent system events</h3>
+            <h2>Recent system events</h2>
             {stats.recentSystemEvents.length === 0 ? <p className="muted">None yet.</p> : (
               <div className="table-wrap"><table>
                 <thead><tr><th>When</th><th>Type</th><th>Detail</th></tr></thead>
@@ -894,60 +861,20 @@ function GuideView({ config }: { config: PublicConfig }) {
       <p className="eyebrow">For operators</p>
       <h1>Connecting real inbound email</h1>
       <p className="hero-sub">
-        B0RN3R MA1L generates addresses on your domains, but mail can only arrive once a receiving provider is
-        connected and that domain&apos;s MX records point at it. Pick <strong>one</strong> provider below — Gmail plus-addressing needs no domain at all; the others need a domain you own, verified with MX records — then set the matching secrets on the server. Full step-by-step DNS values live in <code>docs/PROVIDERS.md</code> in the repository.
+        B0RN3R MA1L generates random plus-addresses on a dedicated Gmail mailbox — no domain, DNS, or MX records
+        involved. Set the Gmail secrets below on the server and mail sent to a generated address arrives here.
       </p>
       <p className={`notice ${config.inboundConfigured ? 'notice-info' : 'notice-warn'}`} role="status">
-        This deployment: <strong>{config.inboundConfigured ? `receiving via ${config.providersConfigured.join(', ') || 'configured provider'}` : 'no inbound provider configured yet'}</strong>
-        {config.domains.some((d) => d.placeholder) ? ' · at least one placeholder domain is listed (it cannot receive mail).' : '.'}
+        This deployment: <strong>{config.inboundConfigured ? 'receiving mail via Gmail plus-addressing' : 'not receiving mail yet'}</strong>.
       </p>
 
       <div className="how-grid guide-grid">
-        <article className="panel pad-panel">
-          <h2>Mailgun <span className="tag">recommended for speed</span></h2>
-          <ol>
-            <li>Add &amp; verify your domain in Mailgun (SPF/DKIM records it gives you).</li>
-            <li>Point the domain&apos;s <strong>MX</strong> records at Mailgun&apos;s inbound hosts.</li>
-            <li>Create an inbound <em>Route</em> matching <code>*@your-domain</code> that forwards to <code>POST https://YOUR-API/api/webhooks/mailgun</code>.</li>
-            <li>Set <code>MAILGUN_SIGNING_KEY</code> on the server (Mailgun → Settings → API keys → HTTP webhook signing key).</li>
-          </ol>
-          <p className="muted">Signatures are verified (HMAC-SHA256) with a 1-hour replay window; duplicates are deduplicated.</p>
-        </article>
-        <article className="panel pad-panel">
-          <h2>Postmark</h2>
-          <ol>
-            <li>Create a <em>Server</em> in Postmark and add your domain as an <em>Inbound Domain</em>.</li>
-            <li>Point <strong>MX</strong> at Postmark&apos;s inbound host and verify.</li>
-            <li>Set the inbound webhook URL to <code>https://YOUR-API/api/webhooks/postmark</code> with HTTP Basic Auth credentials.</li>
-            <li>Set <code>POSTMARK_INBOUND_USERNAME</code> + <code>POSTMARK_INBOUND_PASSWORD</code> (or <code>POSTMARK_WEBHOOK_SECRET</code>) on the server.</li>
-          </ol>
-          <p className="muted">Postmark parses mail for you (JSON + base64 attachments) — the simplest integration.</p>
-        </article>
-        <article className="panel pad-panel">
-          <h2>Cloudflare Email Routing</h2>
-          <ol>
-            <li>Add your domain to Cloudflare and enable <strong>Email Routing</strong> (it adds MX records).</li>
-            <li>Deploy the bundled Worker in <code>cloudflare-worker/</code> with <code>API_BASE_URL</code> and a shared <code>WEBHOOK_SECRET</code>.</li>
-            <li>Route <code>*@your-domain</code> (catch-all) to that Worker.</li>
-            <li>Set the same secret as <code>CLOUDFLARE_WEBHOOK_SECRET</code> on the server.</li>
-          </ol>
-          <p className="muted">Cheapest at scale (Cloudflare routing is free on most plans; Workers parse with postal-mime). Deliveries are HMAC-signed with a 5-minute replay window.</p>
-        </article>
-        <article className="panel pad-panel">
-          <h2>Amazon SES (via forwarder)</h2>
-          <ol>
-            <li>Verify your domain in SES and create a Receipt Rule set pointing MX at SES.</li>
-            <li>Store raw mail in S3, trigger a Lambda that parses it (or forwards the raw MIME) to <code>POST /api/webhooks/cloudflare</code> using the same signed-JSON format as the Cloudflare Worker.</li>
-            <li>Set <code>CLOUDFLARE_WEBHOOK_SECRET</code> on the server.</li>
-          </ol>
-          <p className="muted">SES receiving is powerful but the most moving parts (S3 + Lambda + SNS). The generic signed endpoint keeps B0RN3R MA1L unchanged.</p>
-        </article>
         <article className="panel pad-panel">
           <h2>Gmail plus-addressing <span className="tag">no domain needed</span></h2>
           <ol>
             <li>Use a Gmail account as the receiving mailbox (your own, or a dedicated one). Enable IMAP in Gmail settings and create an <em>App Password</em> (your Google account needs 2-Step Verification).</li>
             <li>Set <code>GMAIL_USER</code> + <code>GMAIL_APP_PASSWORD</code> on the server. Generated addresses look like <code>yo.urname+kivorun4821taze@gmail.com</code> — Gmail delivers mail sent to them into that inbox.</li>
-            <li>On Render/Docker the server polls IMAP every 45s automatically. On Vercel, point a free external cron (e.g. cron-job.org, every minute) at <code>GET /api/cron/gmail-poll</code> with the <code>CRON_SECRET</code> bearer.</li>
+            <li>On Render/Docker the server polls IMAP every 45s automatically. On Vercel, open inboxes check for new mail on their own, and a scheduled ping of <code>GET /api/cron/gmail-poll</code> (with the <code>CRON_SECRET</code> bearer) keeps pickup fast in the background.</li>
           </ol>
           <p className="muted">Tradeoffs: mail lands in that Gmail inbox first, and its copy there is deleted automatically once it passes the retention window — real mail in that inbox is never touched, delivery waits for the next poll, and one mailbox serves the whole deployment. Only mail to the generated <code>+…</code> addresses is ingested — your real mail is ignored.</p>
         </article>
@@ -956,12 +883,11 @@ function GuideView({ config }: { config: PublicConfig }) {
       <section className="panel pad-panel">
         <h2>Required server configuration</h2>
         <ul className="env-list">
-          <li><code>EMAIL_DOMAINS</code> — comma-separated domains matching your verified MX setup, e.g. <code>mail.your-domain.com</code></li>
-          <li><code>GMAIL_USER</code> + <code>GMAIL_APP_PASSWORD</code> — Gmail plus-addressing mode (addresses become <code>you+randomtag@gmail.com</code>; overrides <code>EMAIL_DOMAINS</code>)</li>
+          <li><code>GMAIL_USER</code> + <code>GMAIL_APP_PASSWORD</code> — the receiving Gmail mailbox (generated addresses become <code>you+randomtag@gmail.com</code>)</li>
           <li><code>DATABASE_URL</code> — Postgres connection string (Supabase pooler URL recommended)</li>
           <li><code>ADMIN_TOKEN</code> — long random secret for the admin panel (unset = admin disabled)</li>
           <li><code>ADMIN_SESSION_SECRET</code> — random secret used to sign admin sessions &amp; inline-image URLs</li>
-          <li>Provider secret(s) from above. Never commit these — use your host&apos;s env vars.</li>
+          <li><code>CRON_SECRET</code> — shared secret for the scheduled Gmail poll / cleanup endpoints. Never commit these — use your host&apos;s env vars.</li>
         </ul>
         <p className="muted">Then verify end-to-end: generate an address, send a real email from an external account (e.g. Gmail), and confirm it appears in the inbox within seconds. See <code>docs/DEPLOYMENT.md</code>.</p>
       </section>
