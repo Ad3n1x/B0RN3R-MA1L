@@ -10,3 +10,5 @@ cloudflare-worker/node_modules/
 data/
 *.log
 coverage/
+__pycache__/
+*.pyc

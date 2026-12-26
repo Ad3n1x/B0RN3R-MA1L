@@ -72,6 +72,10 @@ CREATE TABLE IF NOT EXISTS system_events (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS idx_system_events_created ON system_events(created_at DESC);
+CREATE TABLE IF NOT EXISTS counters (
+  name TEXT PRIMARY KEY,
+  value BIGINT NOT NULL DEFAULT 0
+);
 `;
 
 type Row = Record<string, any>;
@@ -123,6 +127,19 @@ export class PgStore implements Store {
     });
   }
   async init() { await this.pool.query(SCHEMA_SQL); }
+  private async bumpCounter(name: string) {
+    await this.pool.query(
+      `INSERT INTO counters (name, value) VALUES ($1, 1)
+       ON CONFLICT (name) DO UPDATE SET value = counters.value + 1`,
+      [name],
+    ).catch((e) => console.error('[tempmail] counter update failed', name, e));
+  }
+  private async readCounters(): Promise<Record<string, number>> {
+    try {
+      const { rows } = await this.pool.query('SELECT name, value FROM counters');
+      return Object.fromEntries(rows.map((r: Row) => [r.name, Number(r.value)]));
+    } catch { return {}; }
+  }
   async close() { await this.pool.end(); }
 
   async createInbox(inbox: Inbox): Promise<boolean> {
@@ -133,6 +150,7 @@ export class PgStore implements Store {
         [inbox.id, inbox.publicId, inbox.address, inbox.localPart, inbox.domain, inbox.tokenHash,
          inbox.createdAt.toISOString(), inbox.expiresAt.toISOString(), inbox.createdIpHash],
       );
+      await this.bumpCounter('inboxes_created');
       return true;
     } catch (e: any) {
       if (e?.code === '23505') return false;
@@ -155,7 +173,7 @@ export class PgStore implements Store {
     return rowCount ?? 0;
   }
 
-  async insertMessage(msg: Message): Promise<'inserted' | 'duplicate'> {
+  async insertMessage(msg: Message, attachmentContents?: Map<string, Buffer>): Promise<'inserted' | 'duplicate'> {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
@@ -175,10 +193,12 @@ export class PgStore implements Store {
           `INSERT INTO attachments (id, public_id, message_id, filename, mime_type, size, storage_key, content_id, is_inline, rejected, reject_reason, content)
            VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
           [a.id, a.publicId, msg.id, a.filename, a.mimeType, a.size, a.storageKey, a.contentId,
-           a.isInline, a.rejected, a.rejectReason, a.rejected ? null : ''],
+           a.isInline, a.rejected, a.rejectReason,
+           a.rejected ? null : (attachmentContents?.get(a.id) ?? '')],
         );
       }
       await client.query('COMMIT');
+      await this.bumpCounter('messages_received');
       return 'inserted';
     } catch (e) {
       await client.query('ROLLBACK').catch(() => {});
@@ -286,9 +306,10 @@ export class PgStore implements Store {
     const recentSys = await q('SELECT * FROM system_events ORDER BY created_at DESC LIMIT 30');
     const byStatus: Record<string, number> = {};
     for (const h of hooks) byStatus[h.status] = h.n;
+    const counters = await this.readCounters();
     return {
-      totalInboxes: counts.total_inboxes, activeInboxes: counts.active_inboxes,
-      expiredInboxesPendingCleanup: counts.expired_pending, totalMessages: counts.total_messages,
+      totalInboxes: Math.max(counters['inboxes_created'] ?? 0, counts.total_inboxes), activeInboxes: counts.active_inboxes,
+      expiredInboxesPendingCleanup: counts.expired_pending, totalMessages: Math.max(counters['messages_received'] ?? 0, counts.total_messages),
       unreadMessages: counts.unread_messages, totalAttachments: counts.total_attachments,
       storageBytes: Number(counts.storage_bytes ?? 0),
       webhooks24h: byStatus, failedWebhooks24h: failed[0]?.n ?? 0,

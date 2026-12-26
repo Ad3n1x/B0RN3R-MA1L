@@ -50,7 +50,7 @@ Webhook: reuse `POST /api/webhooks/cloudflare` (same signed-JSON contract; provi
 1. SES → verify your domain (DKIM CNAMEs + MAIL FROM), then **Verified identities / domains** ready for receiving in your region.
 2. Point the domain's **MX** to `inbound-smtp.<region>.amazonaws.com` priority 10.
 3. Create an S3 bucket for raw mail and a **Receipt Rule** (active rule set) that stores mail to S3. Add an S3 `ObjectCreated` trigger → Lambda.
-4. The Lambda reads the raw MIME from S3, parses it (e.g. Python `email` or JS `mailparser`), builds the signed-JSON payload documented in `server/providers/generic.ts` (`from`, `to[]`, `subject`, `text`, `html`, `attachments[].contentBase64`, `providerMessageId`), signs with the shared `CLOUDFLARE_WEBHOOK_SECRET`, and POSTs to TempMail. Delete the S3 object after a 200.
+4. Deploy the included forwarder: [`integrations/aws-ses-lambda/lambda_function.py`](../integrations/aws-ses-lambda/lambda_function.py) (S3 ObjectCreated → Lambda) reads the raw MIME, parses it, builds the signed-JSON payload (`from`, `to[]`, `subject`, `text`, `html`, `attachments[].contentBase64`, `providerMessageId`), signs with the shared `CLOUDFLARE_WEBHOOK_SECRET`, and POSTs to TempMail, deleting the S3 object after a 200. See `integrations/aws-ses-lambda/README.md`; its parser is unit-tested (`python3 test_parse.py`).
 5. Set `CLOUDFLARE_WEBHOOK_SECRET` on the server.
 
 Notes: most moving parts (IAM, S3 lifecycle, Lambda) but SES receiving is inexpensive at scale. You may alternatively forward SNS notifications — you still need the raw MIME from S3, so the Lambda above is unavoidable.

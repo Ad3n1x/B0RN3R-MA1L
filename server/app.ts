@@ -10,7 +10,6 @@ import { mailgunToParsed, parseMultipart, verifyMailgunSignature } from './provi
 import { genericPayloadSchema, genericToParsed, verifyGenericSignature } from './providers/generic.js';
 import { postmarkToParsed, verifyPostmarkAuth } from './providers/postmark.js';
 import { clientIp, RateLimiter, rateLimitMiddleware } from './rateLimit.js';
-import { escapeHtml } from './sanitize.js';
 import {
   generateLocalPart, hashIp, hashToken, newId, newPublicId, randomToken,
   signAdminSession, timingSafeStringEqual, verifyAdminSession, verifyTokenHash,
@@ -533,6 +532,5 @@ export function createApp({ config: cfg, store, hub }: AppDeps): express.Express
     return err(res, 500, 'internal_error', 'Something went wrong. Please try again.');
   });
 
-  void escapeHtml;
   return app;
 }

@@ -79,6 +79,8 @@ export default function App() {
   const [messages, setMessages] = useState<MessageSummary[]>([]);
   const [total, setTotal] = useState(0);
   const [unread, setUnread] = useState(0);
+  const [nextCursor, setNextCursor] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<MessageDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
@@ -148,10 +150,11 @@ export default function App() {
       setMessages(res.messages);
       setTotal(res.total);
       setUnread(res.unread);
+      setNextCursor(res.nextCursor);
     } catch (e) {
       if (e instanceof ApiError && (e.status === 410 || e.status === 404)) {
         clearJson(SESSION_KEY);
-        setSession(null); setInbox(null); setMessages([]); setSelectedId(null); setDetail(null);
+        setSession(null); setInbox(null); setMessages([]); setSelectedId(null); setDetail(null); setNextCursor(null);
         setExpiredNotice(true);
         toast('info', 'This inbox has expired and its messages were deleted. Generate a new address to continue.');
         return;
@@ -162,6 +165,25 @@ export default function App() {
       if (!silent) setLoadingMessages(false);
     }
   }, [session, toast]);
+
+  const loadOlderMessages = async () => {
+    if (!session || !nextCursor || loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const res = await api.listMessages(session.inboxId, session.token, nextCursor);
+      setMessages((prev) => {
+        const seen = new Set(prev.map((m) => m.id));
+        return [...prev, ...res.messages.filter((m) => !seen.has(m.id))];
+      });
+      setNextCursor(res.nextCursor);
+      setTotal(res.total);
+      setUnread(res.unread);
+    } catch (e) {
+      toast('error', e instanceof Error ? e.message : 'Could not load older messages.');
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   // Validate restored session + subscribe to realtime once per inbox.
   useEffect(() => {
@@ -194,8 +216,8 @@ export default function App() {
         (event, data) => {
           if (event === 'message.new') {
             void loadMessages(true);
-            setTotal(data?.total ?? total);
-            setUnread(data?.unread ?? unread);
+            if (typeof data?.total === 'number') setTotal(data.total);
+            if (typeof data?.unread === 'number') setUnread(data.unread);
             toast('success', `New email: ${data?.subject ?? 'New message'}`);
           } else if (event === 'message.deleted' || event === 'inbox.cleared' || event === 'message.read') {
             void loadMessages(true);
@@ -224,7 +246,7 @@ export default function App() {
     if (!inbox || !session) return;
     if (new Date(inbox.expiresAt).getTime() <= now) {
       clearJson(SESSION_KEY);
-      setSession(null); setInbox(null); setMessages([]); setSelectedId(null); setDetail(null);
+      setSession(null); setInbox(null); setMessages([]); setSelectedId(null); setDetail(null); setNextCursor(null);
       setExpiredNotice(true);
       toast('info', 'This inbox just expired — its messages were permanently deleted.');
     }
@@ -247,7 +269,7 @@ export default function App() {
       saveJson(SESSION_KEY, next);
       setSession(next);
       setInbox(res.inbox);
-      setMessages([]); setSelectedId(null); setDetail(null); setTotal(0); setUnread(0);
+      setMessages([]); setSelectedId(null); setDetail(null); setNextCursor(null); setTotal(0); setUnread(0);
       toast('success', 'New disposable address created.');
     } catch (e) {
       toast('error', e instanceof Error ? e.message : 'Could not generate an address. Please try again.');
@@ -325,7 +347,7 @@ export default function App() {
       await api.deleteInbox(session.inboxId, session.token);
     } catch { /* delete locally regardless */ }
     clearJson(SESSION_KEY);
-    setSession(null); setInbox(null); setMessages([]); setSelectedId(null); setDetail(null);
+    setSession(null); setInbox(null); setMessages([]); setSelectedId(null); setDetail(null); setNextCursor(null);
     toast('info', 'Inbox deleted. All of its messages were permanently removed.');
   };
 
@@ -441,6 +463,14 @@ export default function App() {
                   <span className="countdown-n">· {unread} unread / {total} total</span>
                 </div>
               </>
+            ) : session ? (
+              <div className="no-inbox">
+                <div>
+                  <span className="tiny-label">Reconnecting…</span>
+                  <p className="no-inbox-text">Your saved inbox token is still in this browser, but the server hasn&apos;t confirmed it yet (offline or restarting). Your address appears here as soon as it responds.</p>
+                </div>
+                <button type="button" className="btn" onClick={() => window.location.reload()}>Retry connection</button>
+              </div>
             ) : (
               <div className="no-inbox">
                 <div>
@@ -568,6 +598,13 @@ export default function App() {
                     </li>
                   ))}
                 </ul>
+              )}
+              {session && nextCursor && (
+                <div className="load-more">
+                  <button type="button" className="btn" onClick={() => void loadOlderMessages()} disabled={loadingMore}>
+                    {loadingMore ? 'Loading…' : 'Load older messages'}
+                  </button>
+                </div>
               )}
             </div>
 
@@ -775,10 +812,10 @@ function AdminView({ toast }: { toast: (kind: Toast['kind'], text: string) => vo
       {stats && (
         <>
           <section className="stat-grid" aria-label="System statistics">
-            <StatCard label="Inboxes generated (all-time retained)" value={stats.totalInboxes} />
+            <StatCard label="Inboxes generated (all-time)" value={stats.totalInboxes} />
             <StatCard label="Active inboxes" value={stats.activeInboxes} />
             <StatCard label="Expired, awaiting cleanup" value={stats.expiredInboxesPendingCleanup} />
-            <StatCard label="Messages stored" value={stats.totalMessages} />
+            <StatCard label="Messages received (all-time)" value={stats.totalMessages} />
             <StatCard label="Unread messages" value={stats.unreadMessages} />
             <StatCard label="Attachments" value={stats.totalAttachments} />
             <StatCard label="Attachment storage" value={formatBytes(stats.storageBytes)} />

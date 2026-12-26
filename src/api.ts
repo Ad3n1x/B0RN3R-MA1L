@@ -151,6 +151,7 @@ export function subscribeInboxEvents(
   let stopped = false;
   let ctrl: AbortController | null = null;
   let retryTimer: number | undefined;
+  let retryDelayMs = 3000;
 
   const loop = async () => {
     while (!stopped) {
@@ -161,6 +162,7 @@ export function subscribeInboxEvents(
         });
         if (!res.ok || !res.body) throw new Error(`events ${res.status}`);
         onStatus('live');
+        retryDelayMs = 3000; // healthy connection resets backoff
         const reader = res.body.getReader();
         const decoder = new TextDecoder();
         let buf = '';
@@ -188,7 +190,9 @@ export function subscribeInboxEvents(
         if (!stopped) onStatus('reconnecting');
       }
       if (stopped) break;
-      await new Promise((r) => { retryTimer = window.setTimeout(r, 3000); });
+      const wait = retryDelayMs;
+      retryDelayMs = Math.min(retryDelayMs * 2, 30000);
+      await new Promise((r) => { retryTimer = window.setTimeout(r, wait); });
     }
     onStatus('offline');
   };

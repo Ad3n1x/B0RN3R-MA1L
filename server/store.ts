@@ -14,7 +14,7 @@ export interface Store {
   deleteInbox(id: string): Promise<void>;
   /** Deletes inboxes expired before `now`; returns count. */
   deleteExpiredInboxes(now: Date): Promise<number>;
-  insertMessage(msg: Message): Promise<'inserted' | 'duplicate'>;
+  insertMessage(msg: Message, attachmentContents?: Map<string, Buffer>): Promise<'inserted' | 'duplicate'>;
   listMessageSummaries(inboxId: string, limit: number, before?: Date): Promise<MessageSummary[]>;
   getMessage(inboxId: string, publicId: string): Promise<Message | null>;
   markMessageRead(inboxId: string, publicId: string, read: boolean): Promise<Message | null>;
@@ -51,6 +51,7 @@ export class MemoryStore implements Store {
   attachmentBlobs = new Map<string, Buffer>();
   webhookEvents: WebhookEventRecord[] = [];
   systemEvents: SystemEventRecord[] = [];
+  counters = { inboxesCreated: 0, messagesReceived: 0 };
   private seq = 1;
 
   async init() {}
@@ -58,6 +59,7 @@ export class MemoryStore implements Store {
 
   async createInbox(inbox: Inbox): Promise<boolean> {
     if (this.byAddress.has(inbox.address)) return false;
+    this.counters.inboxesCreated += 1;
     this.inboxes.set(inbox.id, inbox);
     this.byAddress.set(inbox.address, inbox.id);
     this.byPublicId.set(inbox.publicId, inbox.id);
@@ -90,10 +92,14 @@ export class MemoryStore implements Store {
     for (const i of expired) await this.deleteInbox(i.id);
     return expired.length;
   }
-  async insertMessage(msg: Message): Promise<'inserted' | 'duplicate'> {
+  async insertMessage(msg: Message, attachmentContents?: Map<string, Buffer>): Promise<'inserted' | 'duplicate'> {
     if (this.dedup.has(msg.dedupKey)) return 'duplicate';
     this.dedup.add(msg.dedupKey);
     this.messages.set(msg.id, msg);
+    this.counters.messagesReceived += 1;
+    if (attachmentContents) {
+      for (const [attId, bytes] of attachmentContents) this.attachmentBlobs.set(attId, bytes);
+    }
     return 'inserted';
   }
   async listMessageSummaries(inboxId: string, limit: number, before?: Date): Promise<MessageSummary[]> {
@@ -146,10 +152,10 @@ export class MemoryStore implements Store {
     const byStatus: Record<string, number> = {};
     for (const h of hooks24) byStatus[h.status] = (byStatus[h.status] ?? 0) + 1;
     return {
-      totalInboxes: inboxes.length,
+      totalInboxes: Math.max(this.counters.inboxesCreated, inboxes.length),
       activeInboxes: inboxes.filter((i) => i.expiresAt.getTime() > now).length,
       expiredInboxesPendingCleanup: inboxes.filter((i) => i.expiresAt.getTime() <= now).length,
-      totalMessages: messages.length,
+      totalMessages: Math.max(this.counters.messagesReceived, messages.length),
       unreadMessages: messages.filter((m) => !m.readAt).length,
       totalAttachments: messages.reduce((n, m) => n + m.attachments.filter((a) => !a.rejected).length, 0),
       storageBytes: messages.reduce((n, m) => n + m.attachments.reduce((s, a) => s + (a.rejected ? 0 : a.size), 0), 0),

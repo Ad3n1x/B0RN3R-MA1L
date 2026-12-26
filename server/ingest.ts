@@ -136,7 +136,11 @@ export async function ingestParsed(
     attachments: verdicts.map((v) => v.meta),
   };
 
-  const outcome = await store.insertMessage(message);
+  const contents = new Map<string, Buffer>();
+  for (let i = 0; i < verdicts.length; i++) {
+    if (verdicts[i]!.accepted) contents.set(verdicts[i]!.meta.id, limited[i]!.content);
+  }
+  const outcome = await store.insertMessage(message, contents);
   if (outcome === 'duplicate') {
     await store.recordWebhookEvent({ provider: parsed.provider, status: 'duplicate', dedupKey: message.dedupKey, detail: 'Duplicate webhook delivery ignored' });
     return { status: 'duplicate', inboxPublicId: targetInbox.publicId };

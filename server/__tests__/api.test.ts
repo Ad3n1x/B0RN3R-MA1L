@@ -221,6 +221,31 @@ describe('webhook ingestion: postmark + dedup + attachments', () => {
     expect(dlNoAuth.status).toBe(404);
   });
 
+  it('serves inline cid images via signed URLs that need no inbox token', async () => {
+    const { json: created } = await createInbox(h);
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
+    const res = await postmark(h, {
+      MessageID: 'pm-inline-1',
+      From: 'img@example.com',
+      To: created.inbox.address,
+      Subject: 'with inline image',
+      TextBody: 'see image',
+      HtmlBody: '<p>logo:</p><img src="cid:logo1" alt="logo">',
+      Attachments: [
+        { Name: 'logo.png', ContentType: 'image/png', Content: png.toString('base64'), ContentID: '<logo1>' },
+      ],
+    });
+    expect(res.status).toBe(200);
+    const list = await (await fetch(`${h.base}/api/inboxes/${created.inbox.id}/messages`, { headers: authHeaders(created.accessToken) })).json();
+    const full = await (await fetch(`${h.base}/api/inboxes/${created.inbox.id}/messages/${list.messages[0].id}`, { headers: authHeaders(created.accessToken) })).json();
+    const m = full.message.html.match(/\/api\/inboxes\/[^"']+/);
+    expect(m).toBeTruthy();
+    expect(m[0]).toContain('sig=');
+    const img = await fetch(`${h.base}${m[0]}`); // no token header — signature only
+    expect(img.status).toBe(200);
+    expect(Buffer.from(await img.arrayBuffer()).equals(png)).toBe(true);
+  });
+
   it('drops mail for unknown inboxes with 200 (no provider retry loop)', async () => {
     const res = await postmark(h, {
       MessageID: 'pm-unknown-1', From: 'a@b.com', To: 'nobody@mail.test', Subject: 'hi', TextBody: 'x',
@@ -318,6 +343,43 @@ describe('realtime SSE + dev test delivery', () => {
     expect(acc).toContain('message.new');
     expect(acc).toContain('Realtime hello');
     ctrl.abort();
+  });
+});
+
+describe('pagination + all-time counters', () => {
+  let h: Harness;
+  beforeAll(async () => { h = await start(); });
+  afterAll(async () => { await h.close(); });
+
+  it('paginates with cursor and keeps all-time totals after cleanup', async () => {
+    const { json: created } = await createInbox(h);
+    for (const n of [1, 2]) {
+      const body = JSON.stringify({
+        providerMessageId: `pg-${n}`, from: 'pg@example.com', to: [created.inbox.address],
+        subject: `page ${n}`, text: `body ${n}`, attachments: [],
+      });
+      const res = await fetch(`${h.base}/api/webhooks/local`, { method: 'POST', headers: signGeneric('local-secret', body), body });
+      expect(res.status).toBe(200);
+    }
+    const page1 = await (await fetch(`${h.base}/api/inboxes/${created.inbox.id}/messages?limit=1`, { headers: authHeaders(created.accessToken) })).json();
+    expect(page1.messages).toHaveLength(1);
+    expect(page1.nextCursor).toBeTruthy();
+    const page2 = await (await fetch(`${h.base}/api/inboxes/${created.inbox.id}/messages?limit=1&before=${encodeURIComponent(page1.nextCursor)}`, { headers: authHeaders(created.accessToken) })).json();
+    expect(page2.messages).toHaveLength(1);
+    expect(page2.messages[0].id).not.toBe(page1.messages[0].id);
+
+    const before = await h.store.stats();
+    expect(before.totalInboxes).toBeGreaterThanOrEqual(1);
+    expect(before.totalMessages).toBeGreaterThanOrEqual(2);
+
+    // expire + cleanup: retained counts drop, all-time counters persist
+    const internal = [...h.store.inboxes.values()].find((i) => i.publicId === created.inbox.id)!;
+    internal.expiresAt = new Date(Date.now() - 1000);
+    await runCleanup(h.store);
+    const after = await h.store.stats();
+    expect(after.activeInboxes).toBe(0);
+    expect(after.totalInboxes).toBe(before.totalInboxes);
+    expect(after.totalMessages).toBe(before.totalMessages);
   });
 });
 
