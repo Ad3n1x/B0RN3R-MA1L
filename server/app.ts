@@ -493,8 +493,9 @@ export function createApp({ config: cfg, store, hub }: AppDeps): express.Express
     } catch (e) { return next(e); }
   });
 
-  // Vercel Cron (or any scheduler) hits this with CRON_SECRET bearer auth.
-  app.post('/api/cron/cleanup', async (req, res, next) => {
+  // Vercel Cron (GET only, with CRON_SECRET bearer) and external schedulers
+  // (POST) both hit this. Auth-gated either way.
+  app.all('/api/cron/cleanup', async (req, res, next) => {
     try {
       const expected = cfg.CRON_SECRET || cfg.ADMIN_TOKEN;
       const bearer = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : undefined;
@@ -505,8 +506,6 @@ export function createApp({ config: cfg, store, hub }: AppDeps): express.Express
       return res.json({ ok: true, expiredInboxesDeleted: deleted });
     } catch (e) { return next(e); }
   });
-
-  app.get('/api/cron/cleanup', (req, res, next) => { void next; return err(res, 405, 'method_not_allowed', 'Use POST.'); });
 
   // ---- static frontend + SPA fallback ---------------------------------------
   const distDir = path.resolve(process.cwd(), 'dist');

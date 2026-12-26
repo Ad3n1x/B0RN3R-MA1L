@@ -442,4 +442,12 @@ describe('admin protection', () => {
     expect(json.stats).toHaveProperty('totalInboxes');
     expect(json.providers.mailgun).toBe(true);
   });
+
+  it('runs cleanup via GET cron (Vercel Cron sends GET) with bearer auth', async () => {
+    const noAuth = await fetch(`${h.base}/api/cron/cleanup`);
+    expect(noAuth.status).toBe(401);
+    const ok = await fetch(`${h.base}/api/cron/cleanup`, { headers: { authorization: 'Bearer admin-token-123' } });
+    expect(ok.status).toBe(200);
+    expect((await ok.json()).ok).toBe(true);
+  });
 });
