@@ -172,6 +172,11 @@ export class PgStore implements Store {
     const { rowCount } = await this.pool.query('DELETE FROM inboxes WHERE expires_at <= $1', [now.toISOString()]);
     return rowCount ?? 0;
   }
+  async deleteMessagesOlderThan(before: Date): Promise<number> {
+    // Attachment rows (and their bytes) cascade via the FK ON DELETE CASCADE.
+    const { rowCount } = await this.pool.query('DELETE FROM messages WHERE received_at < $1', [before.toISOString()]);
+    return rowCount ?? 0;
+  }
 
   async insertMessage(msg: Message, attachmentContents?: Map<string, Buffer>): Promise<'inserted' | 'duplicate'> {
     const client = await this.pool.connect();

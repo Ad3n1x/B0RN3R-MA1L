@@ -154,7 +154,7 @@ describe('inbox lifecycle + authorization', () => {
     const secondInternal = [...h.store.inboxes.values()].find((i) => i.publicId === second.json.inbox.id)!;
     secondInternal.expiresAt = new Date(Date.now() - 1000);
     const deleted = await runCleanup(h.store);
-    expect(deleted).toBeGreaterThanOrEqual(1);
+    expect(deleted.expiredInboxesDeleted).toBeGreaterThanOrEqual(1);
     expect(h.store.inboxes.has(secondInternal.id)).toBe(false);
   });
 });
@@ -544,6 +544,42 @@ describe('gmail plus-addressing (no domain)', () => {
       ingestOne, gmailLocalPart: 'operator', lastUid: 502,
     });
     expect(r3.accepted).toBe(1);
+  });
+
+  it('retention: mail older than the retention window is purged on read and by cleanup', async () => {
+    const { json } = await createInbox(h);
+    const address: string = json.inbox.address;
+    const base = {
+      provider: 'gmail', fromAddress: 'sender@test', fromName: null,
+      toAddresses: [address], ccAddresses: [], htmlBody: null, headers: {}, attachments: [],
+    };
+    const old = await ingestParsed(
+      { ...base, providerMessageId: 'ret-old@test', subject: 'ancient', textBody: 'old', receivedAt: new Date(Date.now() - 25 * 3600_000) },
+      h.store, h.cfg,
+    );
+    expect(old.status).toBe('accepted');
+    const fresh = await ingestParsed(
+      { ...base, providerMessageId: 'ret-new@test', subject: 'fresh', textBody: 'new', receivedAt: new Date() },
+      h.store, h.cfg,
+    );
+    expect(fresh.status).toBe('accepted');
+
+    // Listing the inbox purges the over-age message first.
+    const list = await (await fetch(`${h.base}/api/inboxes/${json.inbox.id}/messages`, {
+      headers: authHeaders(json.accessToken),
+    })).json();
+    expect(list.messages.map((m: { subject: string }) => m.subject)).toEqual(['fresh']);
+    expect(list.total).toBe(1);
+
+    // The cleanup job reports retention purges too.
+    await ingestParsed(
+      { ...base, providerMessageId: 'ret-old2@test', subject: 'ancient2', textBody: 'old2', receivedAt: new Date(Date.now() - 26 * 3600_000) },
+      h.store, h.cfg,
+    );
+    const cleanup = await runCleanup(h.store, undefined, h.cfg.messageRetentionMs);
+    expect(cleanup.messagesPurged).toBeGreaterThanOrEqual(1);
+    const inbox = (await h.store.getInboxByPublicId(json.inbox.id))!;
+    expect((await h.store.countMessages(inbox.id)).total).toBe(1);
   });
 
   it('admin gmail-poll: 401 unauthenticated, 400 when gmail not configured', async () => {

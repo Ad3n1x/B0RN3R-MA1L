@@ -27,6 +27,7 @@ const FALLBACK_CONFIG: PublicConfig = {
   allowedTtlMinutes: [10, 30, 60, 180, 720, 1440],
   defaultTtlMinutes: 60,
   maxTtlMinutes: 1440,
+  messageRetentionHours: 24,
   inboundConfigured: false,
   providersConfigured: [],
   devTestDelivery: false,
@@ -412,7 +413,7 @@ export default function App() {
             <h1>Your address for everything<br />you <em>don&apos;t</em> want mail from.</h1>
             <p className="hero-sub">
               Generate a disposable address, paste it anywhere, and read incoming mail here.
-              When the timer runs out, the inbox and everything in it are permanently deleted.
+              When the timer runs out, the inbox and everything in it are permanently deleted — and mail older than {config.messageRetentionHours} hours is purged automatically.
             </p>
           </section>
 
@@ -457,10 +458,11 @@ export default function App() {
                   </div>
                 </div>
                 <div className="countdown" aria-label={`Inbox expires in ${formatDuration(remainingMs)}`}>
-                  <div className="countdown-bar"><span style={{ width: `${remainingPct}%` }} /></div>
-                  <span className="countdown-text">{formatDuration(remainingMs)} left</span>
+                  <div className="countdown-bar"><span className={remainingPct < 25 ? 'low' : ''} style={{ width: `${remainingPct}%` }} /></div>
+                  <span className={`countdown-text${remainingPct < 25 ? ' low' : ''}`}>{formatDuration(remainingMs)} left</span>
                   <span className="countdown-n">· {unread} unread / {total} total</span>
                 </div>
+                <p className="retention-note">Mail older than {config.messageRetentionHours} hours is deleted automatically to keep storage tidy.</p>
               </>
             ) : session ? (
               <div className="no-inbox">
@@ -688,7 +690,7 @@ export default function App() {
               <div><span>1</span><h3>Generate</h3><p>Random, unguessable addresses on verified domains. No account, no password — your access token never leaves this browser except to your own inbox.</p></div>
               <div><span>2</span><h3>Receive</h3><p>Mail arrives through a real inbound provider webhook, is parsed, deduplicated, and pushed to your open inbox in real time over SSE (with polling fallback).</p></div>
               <div><span>3</span><h3>Read safely</h3><p>HTML is sanitized on the server, remote tracking images are stripped, scripts can never run, and dangerous attachments are blocked.</p></div>
-              <div><span>4</span><h3>Disappear</h3><p>When the countdown ends, the inbox and all messages are deleted automatically. Don&apos;t use a temporary address for anything you need to keep.</p></div>
+              <div><span>4</span><h3>Disappear</h3><p>When the countdown ends, the inbox and all messages are deleted automatically — and any mail older than a day is purged even sooner. Don&apos;t use a temporary address for anything you need to keep.</p></div>
             </div>
             <p className="how-note">
               Honest limits: temporary email is for sign-up verification and one-off messages — not privacy or anonymity guarantees,
@@ -700,7 +702,7 @@ export default function App() {
       )}
 
       <footer className="footer">
-        <span>{config.appName} — disposable inboxes, deleted on schedule.</span>
+        <span>{config.appName} — disposable inboxes, deleted on schedule · mail auto-deletes after {config.messageRetentionHours}h.</span>
         <span>
           {config.inboundConfigured
             ? `Receiving via: ${config.providersConfigured.join(', ') || 'configured provider'}`
@@ -812,7 +814,7 @@ function AdminView({ toast }: { toast: (kind: Toast['kind'], text: string) => vo
             onClick={async () => {
               try {
                 const r = await api.adminCleanup();
-                toast('success', `Cleanup complete: ${r.expiredInboxesDeleted} expired inbox(es) deleted.`);
+                toast('success', `Cleanup complete: ${r.expiredInboxesDeleted} expired inbox(es) deleted, ${r.messagesPurged} old message(s) purged.`);
                 await load();
               } catch (e) { toast('error', e instanceof Error ? e.message : 'Cleanup failed.'); }
             }}

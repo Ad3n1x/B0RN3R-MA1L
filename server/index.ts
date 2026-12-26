@@ -23,7 +23,7 @@ async function main() {
   const app = createApp({ config: cfg, store, hub });
 
   const cleanupTimer = setInterval(() => {
-    void runCleanup(store, hub).catch((e) => console.error('[tempmail] cleanup failed', e));
+    void runCleanup(store, hub, cfg.messageRetentionMs).catch((e) => console.error('[tempmail] cleanup failed', e));
   }, 60_000);
   cleanupTimer.unref?.();
 

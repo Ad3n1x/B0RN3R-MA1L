@@ -147,6 +147,17 @@ export function createApp({ config: cfg, store, hub }: AppDeps): express.Express
     return next();
   }
 
+  // Retention housekeeping: mail older than MESSAGE_RETENTION_HOURS is
+  // purged on inbox reads so storage stays bounded even between
+  // scheduled cleanups. Cheap indexed delete; failures never break reads.
+  const purgeOldMail = async (): Promise<void> => {
+    try {
+      await store.deleteMessagesOlderThan(new Date(Date.now() - cfg.messageRetentionMs));
+    } catch {
+      // best-effort housekeeping only
+    }
+  };
+
   const ttlSchema = z.number().int().positive().optional();
   function validateTtl(ttl: number | undefined): number | null {
     const minutes = ttl ?? cfg.DEFAULT_TTL_MINUTES;
@@ -175,6 +186,7 @@ export function createApp({ config: cfg, store, hub }: AppDeps): express.Express
       allowedTtlMinutes: cfg.allowedTtlMinutes,
       defaultTtlMinutes: cfg.DEFAULT_TTL_MINUTES,
       maxTtlMinutes: cfg.MAX_TTL_MINUTES,
+      messageRetentionHours: cfg.MESSAGE_RETENTION_HOURS,
       inboundConfigured: inboundConfigured(cfg),
       providersConfigured: Object.entries(cfg.providers).filter(([, v]) => v).map(([k]) => k),
       devTestDelivery: cfg.ALLOW_DEV_TEST_DELIVERY && !cfg.isProduction,
@@ -224,6 +236,7 @@ export function createApp({ config: cfg, store, hub }: AppDeps): express.Express
 
   app.get('/api/inboxes/:inboxId', requireInbox, async (req, res, next) => {
     try {
+      await purgeOldMail();
       const counts = await store.countMessages(req.inbox!.id);
       return res.json({ inbox: publicInbox(req.inbox!), ...counts });
     } catch (e) { return next(e); }
@@ -255,6 +268,7 @@ export function createApp({ config: cfg, store, hub }: AppDeps): express.Express
   // ---- messages ---------------------------------------------------------
   app.get('/api/inboxes/:inboxId/messages', requireInbox, async (req, res, next) => {
     try {
+      await purgeOldMail();
       const limit = Math.min(Math.max(Number.parseInt(String(req.query.limit ?? '30'), 10) || 30, 1), 100);
       const beforeRaw = typeof req.query.before === 'string' ? new Date(req.query.before) : undefined;
       const before = beforeRaw && !Number.isNaN(beforeRaw.getTime()) ? beforeRaw : undefined;
@@ -492,9 +506,9 @@ export function createApp({ config: cfg, store, hub }: AppDeps): express.Express
 
   app.post('/api/admin/cleanup', requireAdmin, async (_req, res, next) => {
     try {
-      const deleted = await runCleanup(store, hub);
-      await store.recordSystemEvent('manual_cleanup', `deleted=${deleted}`);
-      return res.json({ ok: true, expiredInboxesDeleted: deleted });
+      const { expiredInboxesDeleted, messagesPurged } = await runCleanup(store, hub, cfg.messageRetentionMs);
+      await store.recordSystemEvent('manual_cleanup', `deleted=${expiredInboxesDeleted} purged=${messagesPurged}`);
+      return res.json({ ok: true, expiredInboxesDeleted, messagesPurged });
     } catch (e) { return next(e); }
   });
 
@@ -524,8 +538,8 @@ export function createApp({ config: cfg, store, hub }: AppDeps): express.Express
       if (!expected || !bearer || !timingSafeStringEqual(bearer, expected)) {
         return err(res, 401, 'unauthorized', 'Unauthorized.');
       }
-      const deleted = await runCleanup(store, hub);
-      return res.json({ ok: true, expiredInboxesDeleted: deleted });
+      const { expiredInboxesDeleted, messagesPurged } = await runCleanup(store, hub, cfg.messageRetentionMs);
+      return res.json({ ok: true, expiredInboxesDeleted, messagesPurged });
     } catch (e) { return next(e); }
   });
 

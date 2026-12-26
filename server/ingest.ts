@@ -169,9 +169,20 @@ export async function ingestParsed(
   return { status: 'accepted', messagePublicId, inboxPublicId: targetInbox.publicId };
 }
 
-export async function runCleanup(store: Store, hub?: SseHub): Promise<number> {
+/**
+ * Housekeeping: delete expired inboxes, purge messages past the
+ * retention window (default 24h, so storage stays bounded), and prune
+ * old webhook/system events. Returns counts for admin reporting.
+ */
+export async function runCleanup(
+  store: Store,
+  hub?: SseHub,
+  retentionMs = 24 * 3600_000,
+): Promise<{ expiredInboxesDeleted: number; messagesPurged: number }> {
+  void hub;
   const now = new Date();
   const expired = await store.deleteExpiredInboxes(now);
+  const messagesPurged = await store.deleteMessagesOlderThan(new Date(now.getTime() - retentionMs));
   await store.purgeOldEvents(new Date(now.getTime() - 30 * 24 * 3600_000));
-  return expired;
+  return { expiredInboxesDeleted: expired, messagesPurged };
 }

@@ -288,3 +288,37 @@ th { color: var(--faint); font-size: 10.5px; text-transform: uppercase; letter-s
   * { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
 .load-more { padding: 14px; text-align: center; border-top: 1px solid var(--line); }
+
+/* ---- polish pass ---- */
+::selection { background: var(--accent); color: var(--accent-ink); }
+.topbar {
+  position: sticky; top: 0; z-index: 40;
+  margin-left: -20px; margin-right: -20px; padding-left: 20px; padding-right: 20px;
+  background: color-mix(in srgb, var(--bg) 74%, transparent);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid color-mix(in srgb, var(--line) 55%, transparent);
+}
+.panel { box-shadow: 0 10px 30px rgba(2, 6, 16, 0.16); }
+.btn, .mini-btn, .icon-btn, .topnav a { transition: border-color 0.15s, background-color 0.15s, color 0.15s, transform 0.05s, filter 0.15s; }
+.btn:active:not(:disabled), .mini-btn:active:not(:disabled), .icon-btn:active { transform: translateY(1px); }
+.btn-primary { box-shadow: 0 6px 18px color-mix(in srgb, var(--accent) 30%, transparent); }
+.btn-primary:hover { box-shadow: 0 8px 22px color-mix(in srgb, var(--accent) 40%, transparent); }
+input[type='password'], input[type='text'], select { transition: border-color 0.15s, box-shadow 0.15s; }
+input[type='password']:focus, input[type='text']:focus, select:focus {
+  border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); outline: none;
+}
+.countdown-bar span.low { background: linear-gradient(90deg, var(--danger), #f59e0b); }
+.countdown-text.low { color: var(--danger); }
+.retention-note { margin: 10px 0 0; color: var(--faint); font-size: 12.5px; }
+.msg-row { border-left: 3px solid transparent; transition: background-color 0.12s; }
+.msg-row.selected { border-left-color: var(--accent); }
+.msg-row.unread .msg-avatar { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+.msg-list::-webkit-scrollbar { width: 10px; }
+.msg-list::-webkit-scrollbar-track { background: transparent; }
+.msg-list::-webkit-scrollbar-thumb { background: var(--line); border-radius: 99px; border: 3px solid var(--panel); }
+.msg-list::-webkit-scrollbar-thumb:hover { background: var(--faint); }
+.how-grid > div, .how-grid > article { transition: transform 0.18s, border-color 0.18s; }
+.how-grid > div:hover, .how-grid > article:hover { transform: translateY(-2px); border-color: var(--accent); }
+.stat-card { transition: border-color 0.15s, transform 0.15s; }
+.stat-card:hover { border-color: var(--accent); }
+.toast { backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }

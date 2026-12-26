@@ -6,6 +6,7 @@ export interface PublicConfig {
   allowedTtlMinutes: number[];
   defaultTtlMinutes: number;
   maxTtlMinutes: number;
+  messageRetentionHours: number;
   inboundConfigured: boolean;
   providersConfigured: string[];
   devTestDelivery: boolean;
@@ -121,7 +122,7 @@ export const api = {
     request<{ ok: boolean; status: string }>(`/api/inboxes/${id}/dev-test-delivery`, json({}), token),
   adminLogin: (token: string) => request<{ ok: boolean }>('/api/admin/login', json({ token })),
   adminStats: () => request<{ stats: AdminStats; providers: Record<string, boolean>; inboundConfigured: boolean; store: string }>('/api/admin/stats'),
-  adminCleanup: () => request<{ ok: boolean; expiredInboxesDeleted: number }>('/api/admin/cleanup', json({})),
+  adminCleanup: () => request<{ ok: boolean; expiredInboxesDeleted: number; messagesPurged: number }>('/api/admin/cleanup', json({})),
   adminGmailPoll: () => request<{ ok: boolean; fetched: number; accepted: number; duplicates: number; dropped: number; ignored: number; lastUid: number }>('/api/admin/gmail-poll', json({})),
 };
 
