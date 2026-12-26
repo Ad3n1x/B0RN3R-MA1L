@@ -7,7 +7,7 @@ import { inboundConfigured, isPlaceholderDomain, type LoadedConfig } from './con
 import { SseHub } from './hub.js';
 import { ingestParsed, runCleanup } from './ingest.js';
 import { mailgunToParsed, parseMultipart, verifyMailgunSignature } from './providers/mailgun.js';
-import { generateGmailTag, pollGmail } from './providers/gmail.js';
+import { generateGmailTag, pollGmail, toDisplayAddress } from './providers/gmail.js';
 import { genericPayloadSchema, genericToParsed, verifyGenericSignature } from './providers/generic.js';
 import { postmarkToParsed, verifyPostmarkAuth } from './providers/postmark.js';
 import { clientIp, RateLimiter, rateLimitMiddleware } from './rateLimit.js';
@@ -107,6 +107,10 @@ export function createApp({ config: cfg, store, hub }: AppDeps): express.Express
   const publicInbox = (inbox: Inbox) => ({
     id: inbox.publicId,
     address: inbox.address,
+    // What the UI shows/copies: a generic-looking variant of the same
+    // deliverable address. The canonical `address` above is what the
+    // backend stores and matches mail against.
+    displayAddress: toDisplayAddress(inbox.address, inbox.publicId),
     domain: inbox.domain,
     createdAt: inbox.createdAt.toISOString(),
     expiresAt: inbox.expiresAt.toISOString(),

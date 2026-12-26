@@ -6,7 +6,7 @@ import { evaluateAttachment } from '../attachments.js';
 import { loadConfig } from '../config.js';
 import { SseHub } from '../hub.js';
 import { ingestParsed, runCleanup } from '../ingest.js';
-import { findExpiredTempMailUids, generateGmailTag, isTempMailRecipient, pollGmailOnce } from '../providers/gmail.js';
+import { findExpiredTempMailUids, generateGmailTag, isTempMailRecipient, pollGmailOnce, toDisplayAddress } from '../providers/gmail.js';
 import { sanitizeEmailHtml } from '../sanitize.js';
 import { MemoryStore } from '../store.js';
 
@@ -501,6 +501,23 @@ describe('gmail plus-addressing (no domain)', () => {
     expect(uids).toEqual([1, 4]);
   });
 
+  it('toDisplayAddress shows a generic variant while the backend canonical form stays put', () => {
+    const canonical = 'operator+kivorun4821taze@gmail.com';
+    const display = toDisplayAddress(canonical, 'seed-1');
+    // Deterministic per inbox, deliverable to the same mailbox, same inbox after normalization.
+    expect(toDisplayAddress(canonical, 'seed-1')).toBe(display);
+    const normalizeLocal = (a: string) => { const i = a.indexOf('@'); return a.slice(0, i).toLowerCase().replace(/\./g, '') + a.slice(i); };
+    expect(normalizeLocal(display)).toBe(normalizeLocal(canonical));
+    expect(isTempMailRecipient(display, 'operator')).toBe(true);
+    // Sane email shape: no leading/trailing/double dots, no dot next to + or @.
+    const local = display.slice(0, display.indexOf('@'));
+    expect(local.startsWith('.') || local.endsWith('.') || local.includes('..') || local.includes('.+') || local.includes('+.')).toBe(false);
+    expect(display.endsWith('@gmail.com')).toBe(true);
+    // Non-Gmail / tagless addresses pass through untouched.
+    expect(toDisplayAddress('someone@example.com', 'seed')).toBe('someone@example.com');
+    expect(toDisplayAddress('operator@gmail.com', 'seed-1')).toBe('operator@gmail.com');
+  });
+
   it('generateGmailTag produces varied random tags that pass the recipient gate', () => {
     const seen = new Set<string>();
     for (let i = 0; i < 200; i++) {
@@ -524,6 +541,10 @@ describe('gmail plus-addressing (no domain)', () => {
     expect(res.status).toBe(201);
     const address: string = json.inbox.address;
     expect(address).toMatch(/^operator\+[0-9a-z]{14,22}@gmail\.com$/);
+    // The UI shows/copies a generic-looking variant of the same deliverable address.
+    const display: string = json.inbox.displayAddress;
+    expect(display.slice(0, display.indexOf('@')).toLowerCase().replace(/\./g, '') + display.slice(display.indexOf('@'))).toBe(address);
+    expect(isTempMailRecipient(display, 'operator')).toBe(true);
 
     const ingestOne = (p: Parameters<typeof ingestParsed>[0]) => ingestParsed(p, h.store, h.cfg);
     const mailRaw = rawMail(address, 'Your code is 123456', 'msg-1@test');
