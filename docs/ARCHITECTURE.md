@@ -1,4 +1,4 @@
-# TempMail architecture
+# B0RN3R MA1L architecture
 
 ## Overview
 

@@ -1,6 +1,6 @@
 # Deployment
 
-TempMail runs in two supported shapes. **Option A (Render Docker)** is the recommended production setup: one long-lived service serves the API, the built frontend, SSE realtime, and the cleanup timer. **Option B (Vercel + Supabase)** works serverlessly, with polling instead of SSE.
+B0RN3R MA1L runs in two supported shapes. **Option A (Render Docker)** is the recommended production setup: one long-lived service serves the API, the built frontend, SSE realtime, and the cleanup timer. **Option B (Vercel + Supabase)** works serverlessly, with polling instead of SSE.
 
 Both need: (1) a PostgreSQL database, (2) a domain you own with MX records pointed at an inbound provider (`docs/PROVIDERS.md`), (3) secrets from `.env.example`.
 
@@ -31,7 +31,7 @@ Persistent disk is **not** required: attachments live in Postgres, inboxes are e
 1. Create the Supabase database above.
 2. Import the repo as a Vercel project. `vercel.json` sets framework/build/output, SPA rewrites (excluding `/api`), the `api/index.ts` function, and a daily cron to `/api/cron/cleanup`.
 3. Set the same env vars as Option A in Vercel (Production + Preview). `VITE_API_URL` is **not** needed for same-origin deploys (leave unset) — set it only if the frontend and API are deployed separately.
-4. **Disable Deployment Protection** (Project → Settings → Deployment Protection → *None*). TempMail is a public service: with Vercel's default SSO protection on, visitors get a login wall and — critically — provider webhooks cannot reach `/api/webhooks/*` at all.
+4. **Disable Deployment Protection** (Project → Settings → Deployment Protection → *None*). B0RN3R MA1L is a public service: with Vercel's default SSO protection on, visitors get a login wall and — critically — provider webhooks cannot reach `/api/webhooks/*` at all.
 5. Point your provider webhook at `https://<your-vercel-domain>/api/webhooks/<provider>`.
 6. Caveats: SSE streaming isn't available in serverless functions — the UI automatically uses 20s polling, so mail still appears promptly. Vercel Hobby cron frequency is limited (daily); expiry is also enforced lazily on every inbox access, so stale data never remains readable. For stricter cleanup cadence use Option A or an external scheduler hitting `POST /api/cron/cleanup` with `Authorization: Bearer $CRON_SECRET`.
 
@@ -42,7 +42,7 @@ Your Vercel account already has **vercel-wrapped.com** and **vercel-wrapped.app*
 1. **Put DNS on Cloudflare (free):** create a Cloudflare account → *Websites → Add a domain* → `vercel-wrapped.com` (Free plan) → Cloudflare shows you two nameservers → at the registrar where you bought vercel-wrapped.com, replace the nameservers with those two → wait for the zone to become *Active* (minutes to a few hours).
 2. **Deploy the bundled Worker:** in `cloudflare-worker/`: `npm install`, copy `wrangler.toml.example` to `wrangler.toml` and set `API_BASE_URL = "https://tempmail-ad3n1x.vercel.app"`, run `npx wrangler login`, `openssl rand -hex 32` and `npx wrangler secret put WEBHOOK_SECRET` (paste the generated value, save a copy), then `npm run deploy`.
 3. **Route mail:** Cloudflare dashboard for vercel-wrapped.com → *Email → Email Routing* → enable (Cloudflare adds the MX records) → *Routing rules → Catch-all* → **Send to Worker** → `tempmail-inbound`.
-4. **Tell TempMail the secret:** Vercel project `tempmail` → Settings → Environment Variables → add `CLOUDFLARE_WEBHOOK_SECRET` = the same value from step 2 → redeploy. (`EMAIL_DOMAINS=vercel-wrapped.com` is already set.)
+4. **Tell B0RN3R MA1L the secret:** Vercel project `tempmail` → Settings → Environment Variables → add `CLOUDFLARE_WEBHOOK_SECRET` = the same value from step 2 → redeploy. (`EMAIL_DOMAINS=vercel-wrapped.com` is already set.)
 5. **Verify:** generate an address on the site, send it a real email from Gmail/another account — it should appear in the inbox, and Admin should show a `cloudflare / accepted` webhook event.
 
 Alternatives on the same domain: Mailgun (add domain `mail.vercel-wrapped.com`, MX `mxa/mxb.mailgun.org`, route `*` → `POST /api/webhooks/mailgun`, set `MAILGUN_SIGNING_KEY`) or Postmark (inbound domain + MX `mail.postmarkapp.com`, set `POSTMARK_INBOUND_*`). Full record tables: `docs/PROVIDERS.md`. Note that MX records on the apex don't conflict with a website on the same domain; using `.com` for mail while `.app` serves the wrapped site is a clean split.
