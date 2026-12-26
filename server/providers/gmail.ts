@@ -24,9 +24,11 @@ import type { ParsedInbound } from '../types.js';
  *   there, counts against storage; a Gmail filter can auto-label it).
  * - Polling latency: up to one poll interval (45s on long-lived hosts;
  *   on Vercel, however often your external cron pings the poll endpoint).
- * - Mailbox copies of temp mail are deleted from the Gmail inbox once
- *   they pass the retention window (MESSAGE_RETENTION_HOURS, default
- *   24h); real mail in that box is never touched.
+ * - Every folder is read (INBOX, Spam, Trash, custom labels — the
+ *   [Gmail]/All Mail aggregate view excepted), so temp mail arrives
+ *   wherever Gmail files it. Mailbox copies are deleted once they pass
+ *   the retention window (MESSAGE_RETENTION_HOURS, default 24h);
+ *   real mail in that box is never touched.
  * - Requires IMAP enabled + an app password (Google account with
  *   2-Step Verification). One mailbox serves the whole deployment.
  * - The address is recognisably a Gmail plus-address.
@@ -272,14 +274,112 @@ export async function pollGmailOnce(opts: {
 
 const FIRST_POLL_WINDOW = 100;
 const MAX_PER_POLL = 50;
+/** Bound total work per poll round across all folders (INBOX goes first). */
+const POLL_TOTAL_CAP = 150;
 
-async function fetchGmailRaw(
-  user: string,
-  password: string,
+/**
+ * Which mailboxes to read. Gmail files mail well beyond INBOX (Spam,
+ * Trash, custom labels created by filters, ...), so read everywhere
+ * mail can land. The only exclusion is the "All Mail" aggregate view
+ * (matched by name or the \All special-use flag): it merges the other
+ * folders, so reading those covers everything in it without fetching
+ * every message several times. Dedup on Message-ID makes any overlap
+ * harmless anyway. INBOX is returned first.
+ */
+export function selectMailboxesToPoll(
+  boxes: Array<{ path: string; specialUse?: string }>,
+): string[] {
+  const paths = boxes
+    .filter((b) => b.specialUse !== '\\All' && !/(^|\/)all mail$/i.test(b.path))
+    .map((b) => b.path);
+  return paths.sort((a, b) => {
+    if (a === 'INBOX') return -1;
+    if (b === 'INBOX') return 1;
+    return 0;
+  });
+}
+
+interface MailboxFetchResult {
+  mails: RawMailMessage[];
+  uidNext: number;
+  deletedCopies: number;
+}
+
+/** Fetch new mail (and run the retention sweep) in one folder on an open connection. */
+async function fetchFromMailbox(
+  client: ImapFlow,
+  mailbox: string,
   lastUid: number,
   retentionMs: number,
   gmailLocalPart: string,
-): Promise<{ mails: RawMailMessage[]; uidNext: number; deletedCopies: number }> {
+): Promise<MailboxFetchResult> {
+  const lock = await client.getMailboxLock(mailbox);
+  try {
+    const status = await client.status(mailbox, { uidNext: true });
+    const uidNext = status && status.uidNext ? status.uidNext : 1;
+    // First poll of this folder on a fresh instance: only look at the
+    // most recent window (older mail predates this deployment/inbox
+    // anyway, and ingest dedup makes any overlap harmless).
+    const from = lastUid > 0 ? lastUid + 1 : Math.max(1, uidNext - FIRST_POLL_WINDOW);
+    const mails: RawMailMessage[] = [];
+    if (from < uidNext) {
+      for await (const msg of client.fetch({ uid: `${from}:*` }, { uid: true, source: true }, { uid: true })) {
+        if (msg.source) mails.push({ uid: msg.uid, source: Buffer.from(msg.source) });
+        if (mails.length >= MAX_PER_POLL) break;
+      }
+    }
+    // Retention sweep: delete mailbox copies of temp mail older than
+    // the retention window (TempMail's DB rows are purged separately).
+    // Only generated +tag mail is eligible — real mail stays put.
+    let deletedCopies = 0;
+    try {
+      const cutoff = new Date(Date.now() - retentionMs);
+      const oldUids = await client.search({ before: cutoff });
+      if (Array.isArray(oldUids) && oldUids.length > 0) {
+        const candidates: GmailCopyCandidate[] = [];
+        for await (const msg of client.fetch(
+          { uid: oldUids.slice(0, 250).join(',') },
+          { uid: true, internalDate: true, envelope: true },
+          { uid: true },
+        )) {
+          const env = msg.envelope;
+          const recipients = [...(env?.to ?? []), ...(env?.cc ?? [])]
+            .map((a) => a?.address ?? '')
+            .filter(Boolean);
+          const internalDate = msg.internalDate instanceof Date ? msg.internalDate : new Date(msg.internalDate ?? '');
+          if (!Number.isNaN(internalDate.getTime())) candidates.push({ uid: msg.uid, internalDate, recipients });
+        }
+        for (const uid of findExpiredTempMailUids(candidates, cutoff, gmailLocalPart)) {
+          try {
+            if (await client.messageDelete(uid, { uid: true })) deletedCopies += 1;
+          } catch {
+            // One stubborn message must not block the rest.
+          }
+        }
+      }
+    } catch {
+      // Mailbox-copy cleanup is best-effort; ingest already succeeded.
+    }
+    return { mails, uidNext, deletedCopies };
+  } finally {
+    lock.release();
+  }
+}
+
+/**
+ * Connect once and read every folder mail can land in (INBOX, Spam,
+ * Trash, custom labels, ...). Per-folder UID watermarks live in the
+ * map passed in (process-local; store dedup makes overlaps harmless).
+ * A folder that errors is skipped so one odd mailbox (e.g. a virtual
+ * label Gmail refuses to lock) never blocks the rest.
+ */
+async function fetchAllMailboxes(
+  user: string,
+  password: string,
+  retentionMs: number,
+  gmailLocalPart: string,
+  watermarks: Map<string, number>,
+): Promise<{ mails: RawMailMessage[]; deletedCopies: number }> {
   const client = new ImapFlow({
     host: 'imap.gmail.com',
     port: 993,
@@ -290,66 +390,41 @@ async function fetchGmailRaw(
   });
   await client.connect();
   try {
-    const lock = await client.getMailboxLock('INBOX');
+    let targets: string[];
     try {
-      const status = await client.status('INBOX', { uidNext: true });
-      const uidNext = status && status.uidNext ? status.uidNext : 1;
-      // First poll on a fresh instance: only look at the most recent
-      // window (older mail predates this deployment/inbox anyway, and
-      // ingest dedup makes any overlap harmless).
-      const from = lastUid > 0 ? lastUid + 1 : Math.max(1, uidNext - FIRST_POLL_WINDOW);
-      const mails: RawMailMessage[] = [];
-      if (from < uidNext) {
-        for await (const msg of client.fetch({ uid: `${from}:*` }, { uid: true, source: true }, { uid: true })) {
-          if (msg.source) mails.push({ uid: msg.uid, source: Buffer.from(msg.source) });
-          if (mails.length >= MAX_PER_POLL) break;
-        }
-      }
-      // Retention sweep: delete mailbox copies of temp mail older than
-      // the retention window (TempMail's DB rows are purged separately).
-      // Only generated +tag mail is eligible — real mail stays put.
-      let deletedCopies = 0;
-      try {
-        const cutoff = new Date(Date.now() - retentionMs);
-        const oldUids = await client.search({ before: cutoff });
-        if (Array.isArray(oldUids) && oldUids.length > 0) {
-          const candidates: GmailCopyCandidate[] = [];
-          for await (const msg of client.fetch(
-            { uid: oldUids.slice(0, 250).join(',') },
-            { uid: true, internalDate: true, envelope: true },
-            { uid: true },
-          )) {
-            const env = msg.envelope;
-            const recipients = [...(env?.to ?? []), ...(env?.cc ?? [])]
-              .map((a) => a?.address ?? '')
-              .filter(Boolean);
-            const internalDate = msg.internalDate instanceof Date ? msg.internalDate : new Date(msg.internalDate ?? '');
-            if (!Number.isNaN(internalDate.getTime())) candidates.push({ uid: msg.uid, internalDate, recipients });
-          }
-          for (const uid of findExpiredTempMailUids(candidates, cutoff, gmailLocalPart)) {
-            try {
-              if (await client.messageDelete(uid, { uid: true })) deletedCopies += 1;
-            } catch {
-              // One stubborn message must not block the rest.
-            }
-          }
-        }
-      } catch {
-        // Mailbox-copy cleanup is best-effort; ingest already succeeded.
-      }
-      return { mails, uidNext, deletedCopies };
-    } finally {
-      lock.release();
+      targets = selectMailboxesToPoll(await client.list());
+    } catch {
+      targets = ['INBOX'];
     }
+    if (!targets.includes('INBOX')) targets = ['INBOX', ...targets];
+    const mails: RawMailMessage[] = [];
+    let deletedCopies = 0;
+    for (const mailbox of targets) {
+      if (mails.length >= POLL_TOTAL_CAP) break;
+      try {
+        const lastUid = watermarks.get(mailbox) ?? 0;
+        const r = await fetchFromMailbox(client, mailbox, lastUid, retentionMs, gmailLocalPart);
+        mails.push(...r.mails);
+        deletedCopies += r.deletedCopies;
+        // Advance past everything fetched in this folder (ignored
+        // personal mail included). If nothing was fetched, jump to the
+        // current tail so the next poll only looks at genuinely new mail.
+        const fetchedMax = r.mails.reduce((mx, m) => Math.max(mx, m.uid), 0);
+        watermarks.set(mailbox, r.mails.length === 0 ? Math.max(lastUid, r.uidNext - 1) : fetchedMax);
+      } catch {
+        // Skip this folder this round; try the rest.
+      }
+    }
+    return { mails, deletedCopies };
   } finally {
     await client.logout().catch(() => undefined);
   }
 }
 
-// Process-local UID watermark + single-flight guard. On serverless there
-// may be several warm instances; each tracks its own watermark and the
-// store's dedup key keeps concurrent polls idempotent.
-let lastUid = 0;
+// Process-local per-folder UID watermarks + single-flight guard. On
+// serverless there may be several warm instances; each tracks its own
+// watermarks and the store's dedup key keeps concurrent polls idempotent.
+const lastUids = new Map<string, number>();
 let inFlight: Promise<GmailPollResult> | null = null;
 
 export function pollGmail(cfg: LoadedConfig, store: Store, hub?: SseHub): Promise<GmailPollResult> {
@@ -359,19 +434,13 @@ export function pollGmail(cfg: LoadedConfig, store: Store, hub?: SseHub): Promis
     // App passwords are displayed in space-separated groups; strip
     // whitespace so copy/paste variants still authenticate.
     const password = cfg.GMAIL_APP_PASSWORD!.replace(/\s+/g, '');
-    const { mails, uidNext, deletedCopies } = await fetchGmailRaw(user, password, lastUid, cfg.messageRetentionMs, cfg.gmailLocalPart);
+    const { mails, deletedCopies } = await fetchAllMailboxes(user, password, cfg.messageRetentionMs, cfg.gmailLocalPart, lastUids);
     const result = await pollGmailOnce({
       fetchRaw: async () => mails,
       ingestOne: (p) => ingestParsed(p, store, cfg, hub),
       gmailLocalPart: cfg.gmailLocalPart,
-      lastUid,
+      lastUid: 0,
     });
-    // Advance past everything fetched (ignored personal mail included).
-    // If nothing was fetched, jump the watermark to the current tail so
-    // the next poll only looks at genuinely new mail.
-    lastUid = mails.length === 0
-      ? Math.max(result.lastUid, uidNext - 1)
-      : result.lastUid;
     result.gmailDeleted = deletedCopies;
     return result;
   })().finally(() => {

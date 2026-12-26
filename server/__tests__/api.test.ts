@@ -6,7 +6,7 @@ import { evaluateAttachment } from '../attachments.js';
 import { loadConfig } from '../config.js';
 import { SseHub } from '../hub.js';
 import { ingestParsed, runCleanup } from '../ingest.js';
-import { findExpiredTempMailUids, generateGmailTag, isTempMailRecipient, pollGmailOnce, toDisplayAddress } from '../providers/gmail.js';
+import { findExpiredTempMailUids, generateGmailTag, isTempMailRecipient, pollGmailOnce, selectMailboxesToPoll, toDisplayAddress } from '../providers/gmail.js';
 import { sanitizeEmailHtml } from '../sanitize.js';
 import { MemoryStore } from '../store.js';
 
@@ -484,6 +484,39 @@ describe('gmail plus-addressing (no domain)', () => {
     expect(isTempMailRecipient('operator+other@gmail.com', 'operator')).toBe(false); // tag too short
     expect(isTempMailRecipient('someone+kivorun4821taze@gmail.com', 'operator')).toBe(false);
     expect(isTempMailRecipient('operator+kivorun4821taze@example.com', 'operator')).toBe(false);
+  });
+
+  it('selectMailboxesToPoll reads every folder except the All Mail aggregate view', () => {
+    const boxes = [
+      { path: 'INBOX' },
+      { path: '[Gmail]/Spam', specialUse: '\\Junk' },
+      { path: '[Gmail]/Trash', specialUse: '\\Trash' },
+      { path: '[Gmail]/All Mail', specialUse: '\\All' },
+      { path: '[Gmail]/Sent Mail', specialUse: '\\Sent' },
+      { path: 'Work/Temp' },
+      { path: '[Gmail]/Important', specialUse: '\\Important' },
+      { path: 'Archive/2025' },
+    ];
+    expect(selectMailboxesToPoll(boxes)).toEqual([
+      'INBOX', '[Gmail]/Spam', '[Gmail]/Trash', '[Gmail]/Sent Mail', 'Work/Temp', '[Gmail]/Important', 'Archive/2025',
+    ]);
+    // Name-based exclusion works even without the special-use flag.
+    expect(selectMailboxesToPoll([{ path: 'INBOX' }, { path: '[Gmail]/All Mail' }])).toEqual(['INBOX']);
+  });
+
+  it('same message seen in two folders ingests once (dedup across folders)', async () => {
+    const { json } = await createInbox(h);
+    const address: string = json.inbox.address;
+    const raw = rawMail(address, 'same everywhere', 'msg-same@test');
+    const ingestOne = (p: Parameters<typeof ingestParsed>[0]) => ingestParsed(p, h.store, h.cfg);
+    const r = await pollGmailOnce({
+      fetchRaw: async () => [
+        { uid: 11, source: raw },
+        { uid: 12, source: raw },
+      ],
+      ingestOne, gmailLocalPart: 'operator', lastUid: 0,
+    });
+    expect(r).toMatchObject({ fetched: 2, accepted: 1, duplicates: 1 });
   });
 
   it('findExpiredTempMailUids only flags old temp mail, never real mail', () => {
