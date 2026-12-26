@@ -1,0 +1,11 @@
+# Copy to wrangler.toml, fill in your values, then:
+#   npx wrangler secret put WEBHOOK_SECRET     (same value as CLOUDFLARE_WEBHOOK_SECRET on the API)
+#   npx wrangler deploy
+# Then in Cloudflare: Email Routing -> Routing rules -> catch-all -> Send to Worker -> this worker.
+name = "tempmail-inbound"
+main = "src/index.ts"
+compatibility_date = "2024-11-01"
+
+[vars]
+# Public base URL of the TempMail API (no trailing slash), e.g. https://tempmail-api.onrender.com
+API_BASE_URL = "https://YOUR-API-EXAMPLE.onrender.com"

@@ -1,0 +1,53 @@
+import { loadConfig, inboundConfigured } from './config.js';
+import { createApp } from './app.js';
+import { SseHub } from './hub.js';
+import { runCleanup } from './ingest.js';
+import { PgStore } from './pgStore.js';
+import { MemoryStore, type Store } from './store.js';
+
+async function main() {
+  const cfg = loadConfig();
+  let store: Store;
+  if (cfg.DATABASE_URL && cfg.ATTACHMENT_STORE !== 'memory') {
+    store = new PgStore(cfg.DATABASE_URL);
+    await store.init();
+    console.log('[tempmail] using Postgres store');
+  } else {
+    store = new MemoryStore();
+    await store.init();
+    console.warn('[tempmail] DATABASE_URL not set — using in-memory store (data lost on restart; dev/test only)');
+  }
+
+  const hub = new SseHub();
+  const app = createApp({ config: cfg, store, hub });
+
+  const cleanupTimer = setInterval(() => {
+    void runCleanup(store, hub).catch((e) => console.error('[tempmail] cleanup failed', e));
+  }, 60_000);
+  cleanupTimer.unref?.();
+
+  const server = app.listen(cfg.PORT, '0.0.0.0', () => {
+    console.log(`[tempmail] ${cfg.APP_NAME} listening on 0.0.0.0:${cfg.PORT} (env=${cfg.NODE_ENV})`);
+    console.log(`[tempmail] domains=${cfg.domains.join(',')} inboundConfigured=${inboundConfigured(cfg)} providers=${JSON.stringify(cfg.providers)}`);
+    if (!inboundConfigured(cfg)) {
+      console.warn('[tempmail] WARNING: no real inbound provider configured — generated addresses cannot receive external mail yet. See docs/PROVIDERS.md');
+    }
+  });
+
+  const shutdown = async (signal: string) => {
+    console.log(`[tempmail] ${signal} received, shutting down…`);
+    clearInterval(cleanupTimer);
+    server.close(async () => {
+      await store.close().catch(() => {});
+      process.exit(0);
+    });
+    setTimeout(() => process.exit(1), 10_000).unref?.();
+  };
+  process.on('SIGTERM', () => void shutdown('SIGTERM'));
+  process.on('SIGINT', () => void shutdown('SIGINT'));
+}
+
+main().catch((e) => {
+  console.error('[tempmail] fatal startup error', e);
+  process.exit(1);
+});
