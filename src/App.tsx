@@ -121,6 +121,7 @@ export default function App() {
   const [showSettings, setShowSettings] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [expiredNotice, setExpiredNotice] = useState(false);
+  const [restoreError, setRestoreError] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const toastId = useRef(1);
   const readerRef = useRef<HTMLDivElement>(null);
@@ -215,18 +216,44 @@ export default function App() {
   };
 
   // Validate restored session + subscribe to realtime once per inbox.
+  // Transient failures (network / 5xx — cold-starting function, DB blip)
+  // retry on the poll tick instead of stranding the UI on "Reconnecting…"
+  // forever; 404/410 means the inbox is gone for good, so clear it.
   useEffect(() => {
     if (!session) return;
     let cancelled = false;
+    let restored = false;
+    let notified = false;
     let unsubscribe: (() => void) | undefined;
+    setRestoreError(false);
 
-    (async () => {
+    const attemptRestore = async () => {
       try {
         const res = await api.getInbox(session.inboxId, session.token);
-        if (cancelled) return;
+        if (cancelled || restored) return;
+        restored = true;
+        setRestoreError(false);
         setInbox(res.inbox);
         setTotal(res.total); setUnread(res.unread);
         void loadMessages(true);
+        unsubscribe = subscribeInboxEvents(
+          session.inboxId, session.token,
+          (event, data) => {
+            if (event === 'message.new') {
+              void loadMessages(true);
+              if (typeof data?.total === 'number') setTotal(data.total);
+              if (typeof data?.unread === 'number') setUnread(data.unread);
+              toast('success', `New email: ${data?.subject ?? 'New message'}`);
+            } else if (event === 'message.deleted' || event === 'inbox.cleared' || event === 'message.read') {
+              void loadMessages(true);
+              if (typeof data?.total === 'number') setTotal(data.total);
+              if (typeof data?.unread === 'number') setUnread(data.unread);
+            } else if (event === 'inbox.renewed' && data?.expiresAt) {
+              setInbox((prev) => (prev ? { ...prev, expiresAt: data.expiresAt } : prev));
+            }
+          },
+          (status) => { if (!cancelled) setConnection(status); },
+        );
       } catch (e) {
         if (cancelled) return;
         if (e instanceof ApiError && (e.status === 410 || e.status === 404)) {
@@ -235,32 +262,20 @@ export default function App() {
           toast('info', 'Your previous inbox has expired. Generate a new address below.');
           return;
         }
-        if (e instanceof ApiError && e.status === 0) {
-          toast('error', 'Server unreachable — your saved inbox token is kept. Reconnect and refresh.');
-          return;
+        setRestoreError(true);
+        if (!notified) {
+          notified = true;
+          toast('error', 'Server unreachable — your saved inbox token is kept. We will keep retrying.');
         }
       }
-      unsubscribe = subscribeInboxEvents(
-        session.inboxId, session.token,
-        (event, data) => {
-          if (event === 'message.new') {
-            void loadMessages(true);
-            if (typeof data?.total === 'number') setTotal(data.total);
-            if (typeof data?.unread === 'number') setUnread(data.unread);
-            toast('success', `New email: ${data?.subject ?? 'New message'}`);
-          } else if (event === 'message.deleted' || event === 'inbox.cleared' || event === 'message.read') {
-            void loadMessages(true);
-            if (typeof data?.total === 'number') setTotal(data.total);
-            if (typeof data?.unread === 'number') setUnread(data.unread);
-          } else if (event === 'inbox.renewed' && data?.expiresAt) {
-            setInbox((prev) => (prev ? { ...prev, expiresAt: data.expiresAt } : prev));
-          }
-        },
-        (status) => { if (!cancelled) setConnection(status); },
-      );
-    })();
+    };
 
-    const poll = window.setInterval(() => { if (document.visibilityState === 'visible') void loadMessages(true); }, 20000);
+    void attemptRestore();
+    const poll = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (restored) void loadMessages(true);
+      else void attemptRestore();
+    }, 20000);
     return () => {
       cancelled = true;
       window.clearInterval(poll);
@@ -495,10 +510,14 @@ export default function App() {
             ) : session ? (
               <div className="no-inbox">
                 <div>
-                  <span className="tiny-label">Reconnecting…</span>
-                  <p className="no-inbox-text">Your saved inbox token is still in this browser, but the server hasn&apos;t confirmed it yet (offline or restarting). Your address appears here as soon as it responds.</p>
+                  <span className="tiny-label">{restoreError ? 'Couldn’t confirm your saved inbox' : 'Reconnecting…'}</span>
+                  <p className="no-inbox-text">{restoreError
+                    ? "The server is not responding properly right now. Your saved token is kept in this browser and we retry every 20 seconds — if this persists, the deployment itself may be misconfigured."
+                    : "Your saved inbox token is still in this browser, but the server hasn't confirmed it yet (offline or restarting). Your address appears here as soon as it responds."}
+                  </p>
                 </div>
                 <button type="button" className="btn" onClick={() => window.location.reload()}>Retry connection</button>
+                <button type="button" className="btn btn-ghost-danger" onClick={() => { clearJson(SESSION_KEY); setSession(null); setRestoreError(false); }}>Forget saved inbox</button>
               </div>
             ) : (
               <div className="no-inbox">
