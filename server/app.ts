@@ -496,7 +496,7 @@ export function createApp({ config: cfg, store, hub }: AppDeps): express.Express
         providerMessageId: `dev-${Date.now()}-${Math.floor(Math.random() * 1e9)}`,
         fromAddress: 'dev-sender@example.com', fromName: 'Dev test sender',
         toAddresses: [req.inbox!.address], ccAddresses: [],
-        subject: parsed.data.subject ?? '[Dev test] Hello from TempMail dev delivery',
+        subject: parsed.data.subject ?? '[Dev test] Hello from B0RN3R MA1L dev delivery',
         textBody: parsed.data.text ?? 'This message was delivered through the dev-only test endpoint (ALLOW_DEV_TEST_DELIVERY=true). In production, mail arrives via your configured inbound provider webhook.',
         htmlBody: null, headers: {}, attachments: [],
       }, store, cfg, hub);
