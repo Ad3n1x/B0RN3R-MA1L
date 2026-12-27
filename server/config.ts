@@ -79,6 +79,10 @@ export function loadConfig(overrides: Partial<z.infer<typeof envSchema>> = {}) {
     .filter((n) => Number.isFinite(n) && n > 0);
   return {
     ...parsed,
+    // Brand is fixed in code: a stale APP_NAME env var (e.g. copied from
+    // the old TempMail deployment into a new Vercel project) must never
+    // override the wordmark shown in the UI.
+    APP_NAME: 'B0RN3R MA1L',
     messageRetentionMs: Math.max(1, parsed.MESSAGE_RETENTION_HOURS) * 3600_000,
     domains,
     gmailLocalPart,

@@ -487,6 +487,17 @@ describe('gmail plus-addressing (no domain)', () => {
     expect(res.headers.get('x-powered-by')).toBeNull();
   });
 
+  it('brand name is fixed in code — a stale APP_NAME env var cannot override it', async () => {
+    const h2 = await start({ APP_NAME: 'TempMail' });
+    try {
+      const res = await fetch(`${h2.base}/api/config`);
+      const json = await res.json();
+      expect(json.appName).toBe('B0RN3R MA1L');
+    } finally {
+      await h2.close();
+    }
+  });
+
   it('isTempMailRecipient matches generated plus-addresses (legacy +tm and random tags)', () => {
     // Legacy +tm addresses (inboxes generated before randomized tags) still match.
     expect(isTempMailRecipient('operator+tmabc123@gmail.com', 'operator')).toBe(true);
