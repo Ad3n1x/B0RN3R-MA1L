@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   api, ApiError, downloadAttachment, subscribeInboxEvents,
   type AdminStats, type InboxInfo, type MessageDetail, type MessageSummary, type PublicConfig,
@@ -19,6 +19,26 @@ function saveJson(key: string, value: unknown) {
 }
 function clearJson(key: string) {
   try { localStorage.removeItem(key); } catch { /* ignore */ }
+}
+
+/** Render plain-text mail bodies with URLs as real links (React escapes the rest). */
+function linkifyText(text: string): ReactNode {
+  const parts = text.split(/(https?:\/\/[^\s<>"')]+|www\.[^\s<>"')]+)/g);
+  return parts.map((part, i) => {
+    if (/^(https?:\/\/|www\.)/.test(part)) {
+      let url = part;
+      let trail = '';
+      const punct = url.match(/[.,;:!?]+$/);
+      if (punct) { trail = punct[0]; url = url.slice(0, -punct[0].length); }
+      const href = url.startsWith('www.') ? `https://${url}` : url;
+      return (
+        <span key={i}>
+          <a href={href} target="_blank" rel="noopener noreferrer">{url}</a>{trail}
+        </span>
+      );
+    }
+    return part;
+  });
 }
 
 const FALLBACK_CONFIG: PublicConfig = {
@@ -670,11 +690,11 @@ export default function App() {
                     <iframe
                       className="mail-frame"
                       title={`Email content: ${detail.subject}`}
-                      sandbox="allow-popups"
+                      sandbox="allow-popups allow-popups-to-escape-sandbox"
                       srcDoc={readerHtml}
                     />
                   ) : (
-                    <pre className="mail-text">{detail.text || '(empty body)'}</pre>
+                    <pre className="mail-text">{detail.text ? linkifyText(detail.text) : '(empty body)'}</pre>
                   )}
                   <p className="reader-note">Remote images from senders are blocked to stop tracking pixels. Links open in a new tab.</p>
                 </article>
