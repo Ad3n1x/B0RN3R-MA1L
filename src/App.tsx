@@ -72,6 +72,14 @@ function ttlLabel(minutes: number): string {
   if (minutes % 60 === 0) return `${minutes / 60}h`;
   return `${minutes} min`;
 }
+/** Deterministic pastel tint per sender so inbox rows are scannable. */
+function avatarStyle(sender: string): { background: string; color: string } {
+  let h = 0;
+  for (let i = 0; i < sender.length; i++) h = (h * 31 + sender.charCodeAt(i)) >>> 0;
+  const hue = h % 360;
+  return { background: `hsl(${hue} 70% 45% / 0.16)`, color: `hsl(${hue} 85% 66%)` };
+}
+
 function timeAgo(iso: string): string {
   const diff = Date.now() - new Date(iso).getTime();
   if (diff < 45_000) return 'just now';
@@ -468,7 +476,7 @@ export default function App() {
                       {inbox.displayAddress ?? inbox.address}
                     </button>
                     <span className="address-sub">
-                      Created {formatWhen(inbox.createdAt)} · expires {formatWhen(inbox.expiresAt)}
+                      Created {formatWhen(inbox.createdAt)} · expires {formatWhen(inbox.expiresAt)} · click the address to copy it
                     </span>
                   </div>
                   <div className="address-actions">
@@ -605,13 +613,13 @@ export default function App() {
                         onClick={() => void openMessage(m.id)}
                         aria-current={m.id === selectedId ? 'true' : undefined}
                       >
-                        <span className="msg-avatar" aria-hidden="true">{(m.fromName || m.from).trim().charAt(0).toUpperCase() || '?'}</span>
+                        <span className="msg-avatar" aria-hidden="true" style={m.read ? avatarStyle(m.from) : undefined}>{(m.fromName || m.from).trim().charAt(0).toUpperCase() || '?'}</span>
                         <span className="msg-main">
                           <span className="msg-top">
                             <strong>{m.fromName || m.from}</strong>
                             <time>{timeAgo(m.receivedAt)}</time>
                           </span>
-                          <span className="msg-subject">{m.subject}{m.hasAttachments ? ' 📎' : ''}</span>
+                          <span className="msg-subject">{m.subject}{m.hasAttachments && <span className="att-icon" role="img" aria-label="Has attachments"> 📎</span>}</span>
                           <span className="msg-preview">{m.preview}</span>
                         </span>
                         {!m.read && <span className="unread-dot" aria-label="Unread" />}
